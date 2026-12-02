@@ -10,7 +10,7 @@ outcomes AS (
         SELECT 1 FROM gameplay g
         WHERE g.project_id = p.project_id AND g.platform = p.platform AND g.player_id = p.player_id
           AND g.kind = 'progression' AND g.status = 'COMPLETE'
-          AND (g.attributes->'telemetry.match'->'value' = 'true'::jsonb OR g.subcategory = 'match')
+          AND (g.attributes->'telemetry.match'->'value' = 'true'::jsonb)
           AND g.occurred_at >= p.created_at AND g.occurred_at < p.created_at + 86400
       ) AS observed,
       CASE WHEN p.d1_mature THEN EXISTS (

@@ -15,11 +15,5 @@
       "label": "Live controls",
       "description": "Publish remote configuration and manage experiments."
     }
-  },
-  "settings": {
-    "onboardingMode": {
-      "label": "Onboarding path",
-      "description": "Choose whether the dashboard measures tutorial steps before the first match."
-    }
   }
 }

@@ -19,7 +19,7 @@ services:
       retries: 20
 
   rustrak:
-    image: rustrak/rustrak-server:v0.36.1-postgres
+    image: rustrak/rustrak-server:v0.37.0-postgres
     restart: unless-stopped
     environment:
       PUBLIC_URL: ${PUBLIC_URL:?Set the HTTPS URL for Rustrak}
@@ -36,7 +36,7 @@ services:
         condition: service_healthy
 
   game-growth:
-    image: game-growth-postgres:0.4.14
+    image: game-growth-postgres:0.4.15
     pull_policy: never
     restart: unless-stopped
     environment:
@@ -54,7 +54,7 @@ services:
       traefik.http.routers.rustrak-game-growth.entrypoints: websecure
       traefik.http.routers.rustrak-game-growth.priority: "100"
       traefik.http.routers.rustrak-game-growth.tls: "true"
-      traefik.http.routers.rustrak-game-growth.rule: 'Host(`r.fitfita.com`) && PathRegexp(`^/api/projects/[0-9]+/plugins/game-growth/(report|controls|widgets/(fields|sql)|finance|config/(evaluate|preview|publish)|experiments/(create|state|expose(/ack)?))$$`)'
+      traefik.http.routers.rustrak-game-growth.rule: 'Host(`${RUSTRAK_DEPLOY_HOST:?Set the Rustrak hostname}`) && PathRegexp(`^/api/projects/[0-9]+/plugins/game-growth/(report|controls|widgets/(fields|sql)|finance|config/(evaluate|preview|publish)|experiments/(create|state|expose(/ack)?))$$`)'
       traefik.http.services.rustrak-game-growth.loadbalancer.server.port: "8081"
     networks: [default, dokploy-network]
 

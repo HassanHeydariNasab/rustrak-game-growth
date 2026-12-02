@@ -1,18 +1,14 @@
 # Game Growth for Rustrak
 
-Game Growth is a project-scoped analytics plugin for Rustrak 0.36.1. It connects campaign acquisition to exact-day retention, an ordered onboarding funnel, progression outcomes, device/build breakdowns, and revenue. The dashboard includes a campaign link builder, campaign drill-down, CSV export, and manual campaign spend entry. The Widgets tab adds customizable player reports. Rustrak project Logs includes structured gameplay events. Live controls add remote configuration, staged rollouts, and A/B tests.
+Game Growth is a project-scoped analytics plugin for Rustrak 0.37.0. It connects campaign acquisition to exact-day retention, a first-match funnel, progression outcomes, device/build breakdowns, and revenue. The dashboard includes a campaign link builder, campaign drill-down, CSV export, and manual campaign spend entry. The Widgets tab adds customizable player reports. Rustrak project Logs includes structured gameplay events. Live controls add remote configuration, staged rollouts, and A/B tests.
 
 ## Deploy with PostgreSQL
 
 Game Growth reports read gameplay directly from the Rustrak PostgreSQL database. The analytics service uses the dedicated `game_growth` schema for attribution, finance, remote configuration, and experiments.
 
-1. Initialize the Rustrak database and create a dedicated database login named `game_growth`. Apply [postgres/logs-schema.sql](postgres/logs-schema.sql), [the SQL widget migration](postgres/migrations/0006_sql_widgets.sql), and [the progression view migration](postgres/migrations/0007_level_progression.sql) to the Rustrak database as its administrator.
-2. Build the analytics image with `deploy/build-postgres-image.sh`. Set its `DATABASE_URL` to the Rustrak database using the Game Growth login. Keep `RUSTRAK_INTERNAL_URL` pointed at Rustrak. The [deployment compose file](deploy/rustrak.postgres.compose.yaml) defines the analytics routes.
-3. Upload `dist/game-growth-0.4.14.rtp` under **Settings → Plugins**. Enable it for the game projects and grant access to **Game analytics**, **Game finance**, or **Live controls** as appropriate.
-
-Existing deployments can transfer gameplay history and operational state after taking a backup and stopping the old analytics writer. Initialize the new schema first, then run `deploy/migrate-gameplay-to-logs.py CONTAINER ADMIN_ROLE`. It inserts missing gameplay logs and copies state before the analytics service switches databases. Verify reports and backups before decommissioning the legacy database. For an older SQLite install, the legacy `postgres/schema.sql` and `deploy/import-sqlite.py` can initialize and populate the source PostgreSQL tables for this migration.
-
-Existing log-backed installations with SQL widgets apply [the progression view migration](postgres/migrations/0007_level_progression.sql) before deploying the updated analytics service.
+1. Initialize the Rustrak database and create a dedicated database login named `game_growth`. Apply [postgres/logs-schema.sql](postgres/logs-schema.sql) to the Rustrak database as its administrator.
+2. Build the analytics image with `deploy/build-postgres-image.sh`. Set its `DATABASE_URL` to the Rustrak database using the Game Growth login. Keep `RUSTRAK_INTERNAL_URL` pointed at Rustrak. Set `RUSTRAK_DEPLOY_HOST` to your Rustrak hostname for the analytics routes in the [deployment compose file](deploy/rustrak.postgres.compose.yaml).
+3. Upload `dist/game-growth-0.4.15.rtp` under **Settings → Plugins**. Enable it for the game projects and grant access to **Game analytics**, **Game finance**, or **Live controls** as appropriate.
 
 To build the dashboard and authentication package, use official Node.js with TypeScript type stripping and built-in SQLite support for the build tool, plus Rust 1.98 or later. Run `rustup target add wasm32-wasip2`, `npm ci`, `npm run build`, and `npm run check`. The native service builds separately with `cargo build --manifest-path postgres/Cargo.toml --release --locked`.
 
@@ -20,7 +16,7 @@ To build the dashboard and authentication package, use official Node.js with Typ
 
 Open **Game Growth → Widgets → Build widget**. Choose a preset or enter one read-only PostgreSQL query. Preview it with **Run query**, choose a table, line chart, bar chart, or single number, then save. The layout is saved in the current browser for each project.
 
-- `events` includes the project's landing and gameplay logs. Common columns include `kind`, `occurred_at` (timestamp), `event_source`, `platform`, `session_id`, `source`, `campaign`, `ip_address`, `language`, `os`, and `browser`. Use the editor's **Log attributes** list to explore typed JSON fields, and select their values with expressions like `attributes -> 'utm_source' ->> 'value'`.
+- `events` includes the project's landing and gameplay logs. Common columns include `kind`, `occurred_at` (timestamp), `event_source`, `platform`, `session_id`, `source`, `campaign`, `ip_address`, `language`, `os`, and `browser`. Tag landing logs with `telemetry.source:landing` and use `app.platform`, `player.id`, `marketing.session_id`, `utm_source`, and `utm_campaign` for landing metadata. Use the editor's **Log attributes** list to explore typed JSON fields, and select their values with expressions like `attributes -> 'utm_source' ->> 'value'`.
 - `gameplay` includes deduplicated game events and their JSON `attributes`. Its `occurred_at` is in Unix seconds. Both datasets contain project data. Use SQL conditions to filter by date, platform, or campaign.
 - Presets default to events from the past 30 days. Edit `INTERVAL '30 days'` to change the cutoff.
 - Preset SQL uses an editable `'UTC'` time zone for day and hour buckets. Change it in the query to group events in another zone, for example `date_trunc('hour', occurred_at, 'Asia/Kolkata')` with `events` or `date_trunc('hour', to_timestamp(occurred_at), 'Asia/Kolkata')` with `gameplay`.
@@ -33,7 +29,7 @@ Presets include landing views, Android download clicks, landing activity, campai
 
 Open your project’s **Logs** page in Rustrak and search for `telemetry.source:gameplay` or `telemetry.source:landing`. The message is the gameplay event kind. Expand a row to see every populated gameplay field as a typed attribute under its original field name. You can narrow the search using `app.platform`, `player_id`, `event_id`, `kind`, `category`, or `attempt_id`.
 
-Clients send gameplay log envelopes to Rustrak's DSN endpoint. Gameplay reports use the project's retained logs, so set retention to cover the full reporting window. The earliest session per player is recorded separately as derived first-touch attribution. Historical progression logs copied from the prior service include any captured IP address. The native Rustrak log endpoint receives direct gameplay events without adding an IP attribute.
+Clients send gameplay log envelopes to Rustrak's DSN endpoint. Gameplay reports use the project's retained logs, so set retention to cover the full reporting window. The earliest session per player is recorded separately as derived first-touch attribution. The native Rustrak log endpoint receives direct gameplay events without adding an IP attribute.
 
 ## Wire the Godot game
 
@@ -46,11 +42,9 @@ if enabled:
     GameGrowth.begin_session()
 
 # Call these from the corresponding gameplay hooks.
-GameGrowth.tutorial_started()
-GameGrowth.tutorial_completed()
 var match_attributes := {"telemetry.match": true}
-GameGrowth.progression("START", "Two player", null, null, null, attempt_id, "", match_attributes)
-GameGrowth.progression("COMPLETE", "Two player", 4, "Left side win", null, attempt_id, "", match_attributes)
+GameGrowth.progression("START", "ranked", null, null, null, attempt_id, "", match_attributes)
+GameGrowth.progression("COMPLETE", "ranked", 4, "Win", null, attempt_id, "", match_attributes)
 GameGrowth.level_started("level-1")
 GameGrowth.level_completed("level-1")
 GameGrowth.end_session()
@@ -59,27 +53,26 @@ GameGrowth.end_session()
 The adapter keeps up to 500 queued events, retries transient failures, and reuses the event IDs for retries. It generates an opaque local player ID by default. To associate verified revenue with a player, pass your own opaque backend-issued analytics ID and use the same value in the finance record. Supply it before the first session. Player identity is scoped to each platform, so the same ID on Android and web counts as two platform players.
 
 - **Web.** The adapter reads the initial page's UTM query string and records a coarse browser family. If a landing page redirects to the game, forward the campaign query parameters. Verify the event endpoint is allowed by your game's Content Security Policy.
-- **Android.** Use the dashboard to build a Google Play URL. Retrieve its referrer with your Android Play Install Referrer integration, then pass the decoded query string as `install_referrer` before the first session. The adapter accepts first-touch campaign data from your own referrer integration. FootballMess uses the Play Install Referrer library through the Godot Android bridge.
+- **Android.** Use the dashboard to build a Google Play URL. Retrieve its referrer with your Android Play Install Referrer integration, then pass the decoded query string as `install_referrer` before the first session. The adapter accepts first-touch campaign data from your own referrer integration.
 - **Both exports.** Use the game's Rustrak DSN from **Project Settings → SDK**. Call `disable()` to stop collection and discard local identity and unsent events. Set Rustrak Logs retention to match your reporting window. A window of at least 90 days covers all views. First-touch acquisition rows are kept separately so history expiry cannot turn returning players into new players.
 
 ## Send events directly
 
 POST a Sentry log envelope to `/api/{project_id}/envelope/` using the project's Rustrak DSN key. Use the event kind as the log body, the occurrence time as the log timestamp, and `telemetry.source:gameplay` as a typed string attribute. Include the gameplay fields as typed attributes. Reuse the log envelope ID and bytes when retrying delivery.
 
-Required fields are `event_id`, `player_id`, `session_id`, `platform` (`android`, `web`), `kind`, and `occurred_at` (Unix seconds). Opaque IDs use ASCII letters, digits, hyphens, underscores, colons, and periods, up to 96 characters. Optional fields are `source`, `campaign`, `build`, `device`, `os`, `browser`, `duration_s`, `country`, and `language`. Country accepts a two-letter code from the game or its backend. Language accepts a locale such as `pt-BR`. The updated Godot adapter sends the device locale and accepts country as the optional fifth argument to `configure`. The adapter retries recent queued events for up to 30 days. Reports deduplicate event IDs and session markers.
+Required fields are `event_id`, `player_id`, `session_id`, `platform` (`android`, `web`), `kind`, and `occurred_at` (Unix seconds). Opaque IDs use ASCII letters, digits, hyphens, underscores, colons, and periods, up to 96 characters. Optional fields are `source`, `campaign`, `build`, `device`, `os`, `browser`, `duration_s`, `country`, and `language`. Country accepts a two-letter code from the game or its backend. Language accepts a locale such as `pt-BR`. The Godot adapter sends the device locale and accepts country as the optional fifth argument to `configure`. The adapter retries recent queued events for up to 30 days. Reports deduplicate event IDs and session markers.
 
 | Event | When to send it |
 | --- | --- |
 | `session_start` | A player starts playing. Include campaign, build, and device metadata where available. |
 | `session_end` | A session ends. Include its elapsed playtime in `duration_s`. |
-| `tutorial_start`, `tutorial_complete` | A player starts or finishes onboarding. |
 | `progression` | A gameplay attempt starts or ends. Include `status` (`START`, `FAIL`, or `COMPLETE`) and a nonempty `category`. Optional fields are the numeric `value` and the strings `result` and `subcategory`. |
 
 Send level starts and outcomes as `progression` with the stable level ID as `category`. The Godot level helpers take any `subcategory` string as an optional second argument. The Progression report counts starts, completions, and failures by category regardless of subcategory.
 
-Send match starts, completions and abandons as `progression` with the boolean attribute `telemetry.match` set to `true`. Reuse the same `attempt_id` for the start and outcome, including across visits. The first-match funnel counts records with `status:COMPLETE`. Match reporting also recognizes historical events marked with `subcategory:match`.
+Send match starts, completions and abandons as `progression` with the boolean attribute `telemetry.match` set to `true`. Reuse the same `attempt_id` for the start and outcome, including across visits. The first-match funnel counts records with `status:COMPLETE`.
 
-Games can send custom typed attributes, including JSON arrays and objects. Pass them as the final dictionary argument to Godot's `progression()` or include them in a direct log envelope. In SQL, use `attributes->'field_name'->'value'` to preserve the JSON type. FootballMess uses this for its custom `balls` array of enabled ball names.
+Games can send custom typed attributes, including JSON arrays and objects. Pass them as the final dictionary argument to Godot's `progression()` or include them in a direct log envelope. In SQL, use `attributes->'field_name'->'value'` to preserve the JSON type.
 
 Public gameplay telemetry is suitable for product metrics. Server-authoritative verification is needed when gameplay events feed rewards, accounting, or other protected decisions. Avoid putting personal data or raw device identifiers in analytics labels.
 
@@ -109,7 +102,7 @@ Example payload for a $4.99 verified purchase.
 
 - **New player.** The earliest known session start for a player on a platform. An earlier session received out of order corrects the acquisition date and campaign.
 - **D1, D7, D30.** An exact UTC-day session return, among cohorts whose return day has finished. Use the 90-day report for D30. Missing spend and immature cohorts display a dash.
-- **Funnel.** New players that start the tutorial, finish it, and complete a first match in that order during the selected period. Events at the same Unix second can satisfy consecutive steps.
+- **Funnel.** New players who complete their first match at or after their first session during the selected period.
 - **Campaign scorecard.** New players and cohort retention by first-touch source/campaign, plus period revenue and spend. Clicking a row filters every report. Cost per new player divides recorded spend by observed new players. Period ROAS divides net revenue by spend in the selected window. It is a period ratio, while the retention columns follow acquisition cohorts.
 - **Revenue.** Purchases plus ads minus refunds in the selected currency. The report does not convert currencies or use clients' reports as a source of financial truth. Connect your purchase verification, mediation, and ad spend sources to the finance endpoint.
 - **Devices.** Top device, OS, browser, and build combinations by active players. One player may appear under multiple combinations.
@@ -122,9 +115,9 @@ Publish a configuration in the **Remote config** tab. Each change creates a new 
 
 ```json
 {
-  "values": {"default_turn_based": false},
+  "values": {"show_hints": false},
   "rollouts": [
-    {"key": "default_turn_based", "value": true, "percent": 10, "platform": "web", "build": "0.2.4"}
+    {"key": "show_hints", "value": true, "percent": 10, "platform": "web", "build": "0.2.4"}
   ]
 }
 ```
@@ -133,7 +126,7 @@ The config document accepts 32 named booleans, numbers, or strings and one rollo
 
 A/B tests define two distinct values for an existing game parameter and split eligible players 50/50. Experiment assignment overrides the published value for enrolled players. Pause temporarily removes the override and preserves assignments; ending a test is final. The **Experiments** tab reports exposed players, first-match conversion within 24 hours, exact day-1 return, per-arm denominators, and a sample-ratio mismatch warning once at least 50 exposures are recorded. It displays observed completions while conversion windows mature.
 
-The Godot adapter fetches a configuration on initialization. Read the value with `GameGrowth.get_remote_value("default_turn_based", false)` when initializing the feature, and call `GameGrowth.expose("default_turn_based")` once it affects the player. The adapter uses safe game defaults when the configuration is unavailable. It includes `refresh_configuration()` for games that choose to refresh outside startup. Apply new results at a safe lifecycle point.
+The Godot adapter fetches a configuration on initialization. Read the value with `GameGrowth.get_remote_value("show_hints", false)` when initializing the feature, and call `GameGrowth.expose("show_hints")` once it affects the player. The adapter uses safe game defaults when the configuration is unavailable. It includes `refresh_configuration()` for games that choose to refresh outside startup. Apply new results at a safe lifecycle point.
 
 | Endpoint | Access |
 | --- | --- |

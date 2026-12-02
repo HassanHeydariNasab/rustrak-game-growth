@@ -81,7 +81,7 @@ dependencies = [
 
 [[package]]
 name = "game-growth"
-version = "0.4.14"
+version = "0.4.15"
 dependencies = [
  "rustrak-plugin",
  "serde",
@@ -218,9 +218,9 @@ dependencies = [
 
 [[package]]
 name = "rustrak-plugin"
-version = "0.36.1"
+version = "0.37.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be1f499d0a929b62cce9cc1abdefdf6a9e35d260cd0bb49e54f8c8fc3d8bfa88"
+checksum = "c4d586a72fae29b69e1add2f14989aefa69b049941df17b7d2d26dd9c36405b4"
 dependencies = [
  "inventory",
  "rustrak-plugin-macros",
@@ -232,9 +232,9 @@ dependencies = [
 
 [[package]]
 name = "rustrak-plugin-macros"
-version = "0.36.1"
+version = "0.37.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d0728750d7f489b608126daff349840274d3ba26c02ae4e5c15e947821087a8"
+checksum = "089833e7b195537f88272f5c1faef80fc07b21061f3a58c8d7bba5b243037a9c"
 dependencies = [
  "proc-macro2",
  "quote",

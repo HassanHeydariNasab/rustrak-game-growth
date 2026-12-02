@@ -1,6 +1,6 @@
 # Game Growth
 
-Game Growth brings campaign attribution, player retention, onboarding, level progression, device breakdowns, and revenue into a Rustrak project.
+Game Growth brings campaign attribution, player retention, first-match conversion, level progression, device breakdowns, and revenue into a Rustrak project.
 
 Enable the plugin on a project, then open **Game Growth → Setup** for the event endpoint and campaign link builder. The source distribution includes a Godot adapter and an integration guide for Android and web.
 

@@ -10,7 +10,7 @@ days(day) AS (
 events AS MATERIALIZED (
   SELECT g.platform, g.player_id, g.kind, g.occurred_at, g.duration_s, g.device, g.os,
     g.browser, g.build, g.category, g.status,
-    (g.attributes->'telemetry.match'->'value' = 'true'::jsonb OR g.subcategory = 'match') AS is_match
+    (g.attributes->'telemetry.match'->'value' = 'true'::jsonb) AS is_match
   FROM scope s JOIN gameplay g ON g.project_id = s.project
   LEFT JOIN acquisition a ON g.project_id = a.project_id AND g.platform = a.platform AND g.player_id = a.player_id
   WHERE g.occurred_at >= s.start_at AND g.occurred_at < s.end_at
@@ -83,21 +83,6 @@ active_by_day AS (
 daily AS (
   SELECT day, count(*) AS active, sum(sessions) AS sessions
   FROM active_by_day GROUP BY day
-),
-tutorial_started AS (
-  SELECT e.platform, e.player_id, min(e.occurred_at) AS time
-  FROM events e JOIN new_players n USING(platform, player_id)
-  WHERE e.kind = 'tutorial_start' AND e.occurred_at >= n.first_seen GROUP BY e.platform, e.player_id
-),
-tutorial_finished AS (
-  SELECT e.platform, e.player_id, min(e.occurred_at) AS time
-  FROM events e JOIN tutorial_started p USING(platform, player_id)
-  WHERE e.kind = 'tutorial_complete' AND e.occurred_at >= p.time GROUP BY e.platform, e.player_id
-),
-first_match AS (
-  SELECT e.platform, e.player_id
-  FROM completed_matches e JOIN tutorial_finished p USING(platform, player_id)
-  WHERE e.occurred_at >= p.time GROUP BY e.platform, e.player_id
 )
 SELECT json_build_object(
   'today', (SELECT today FROM scope),
@@ -115,10 +100,6 @@ SELECT json_build_object(
     SELECT e.platform,e.player_id FROM completed_matches e JOIN new_players n USING(platform,player_id)
     WHERE e.occurred_at >= n.first_seen GROUP BY e.platform,e.player_id
   )),
-  'funnel', json_build_array(
-    (SELECT count(*) FROM new_players), (SELECT count(*) FROM tutorial_started),
-    (SELECT count(*) FROM tutorial_finished), (SELECT count(*) FROM first_match)
-  ),
   'trend', coalesce((SELECT json_agg(json_build_object(
     'day', to_char(to_timestamp(day) AT TIME ZONE 'UTC', 'YYYY-MM-DD'), 'active', coalesce(active,0), 'sessions', coalesce(sessions,0),
     'new_players', coalesce(players,0)

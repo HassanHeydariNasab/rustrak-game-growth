@@ -8,8 +8,7 @@ const SAVE_PATH := "user://game_growth.json"
 const QUEUE_LIMIT := 500
 const HISTORY_SECONDS := 30 * 86400
 const SESSION_CHECKPOINT_SECONDS := 10.0
-const EVENT_KINDS := ["session_start", "session_end", "tutorial_start", "tutorial_complete",
-	"progression"]
+const EVENT_KINDS := ["session_start", "session_end", "progression"]
 
 var external_session_end_delivery := false
 
@@ -228,14 +227,6 @@ func _checkpoint_session() -> void:
 	session_checkpoint.emit(_session_end, true)
 
 
-func tutorial_started() -> void:
-	_track("tutorial_start")
-
-
-func tutorial_completed() -> void:
-	_track("tutorial_complete")
-
-
 func progression(status: String, category: String, value: Variant = null,
 		result: Variant = null, subcategory: Variant = null, attempt_id := "",
 		previous_session := "", attributes := {}) -> void:
@@ -398,7 +389,7 @@ func _load_state(scope: String) -> void:
 	if not FileAccess.file_exists(SAVE_PATH):
 		return
 	var state = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
-	if not state is Dictionary or state.get("scope") not in [scope, (_endpoint + "/events").sha256_text()]:
+	if not state is Dictionary or state.get("scope") != scope:
 		return
 	_player_id = str(state.get("player_id", ""))
 	var events = state.get("queue", [])

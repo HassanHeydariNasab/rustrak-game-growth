@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { definePage, type PageProps, usePluginApi, usePluginMutation, usePluginPermissions, usePluginSettings } from '@rustrak/plugin/ui';
+import { definePage, type PageProps, usePluginApi, usePluginMutation, usePluginPermissions } from '@rustrak/plugin/ui';
 import './growth.css';
 import LiveControls from './live-controls';
 import Table from './report-table';
@@ -15,7 +15,7 @@ type Campaign = { source: string; campaign: string; players: number; d1: Retenti
 type Report = {
   today: number; active: number; new_players: number; sessions: number; ended_sessions: number;
   play_seconds: number; match_players: number; matches: number; d1: Retention; d7: Retention; d30: Retention;
-  funnel: number[]; first_match_players: number;
+  first_match_players: number;
   trend: { day: string; active: number; sessions: number; new_players: number }[];
   cohorts: { day: string; players: number; d1: Retention; d7: Retention; d30: Retention }[];
   campaigns: Campaign[];
@@ -72,16 +72,18 @@ function Activity({ trend }: { trend: Report['trend'] }) {
   </Panel>;
 }
 
-function Funnel({ funnel }: { funnel: number[] }) {
-  const steps = funnel.length === 2 ? ['First session', 'First match completed'] : ['First session', 'Tutorial started', 'Tutorial completed', 'First match completed'];
-  return <Panel title="Onboarding funnel" detail="New players who reached each step in order during the selected period.">
-    <ol className="gg-funnel">{steps.map((step, index) => {
-      const share = ratio(funnel[index], funnel[0]);
-      const previous = index ? ratio(funnel[index], funnel[index - 1]) : null;
-      return <li key={step}>
-        <div><span>{step}</span><strong>{count(funnel[index])} · {pct(share)}</strong></div>
+function Funnel({ newPlayers, firstMatchPlayers }: { newPlayers: number; firstMatchPlayers: number }) {
+  const steps = [
+    { label: 'First session', players: newPlayers },
+    { label: 'First match completed', players: firstMatchPlayers },
+  ];
+  return <Panel title="First-match funnel" detail="New players who reached each step in order during the selected period.">
+    <ol className="gg-funnel">{steps.map(({ label, players }, index) => {
+      const share = ratio(players, newPlayers);
+      return <li key={label}>
+        <div><span>{label}</span><strong>{count(players)} · {pct(share)}</strong></div>
         <div className="gg-meter"><span style={{ width: (100 * (share ?? 0)) + '%' }} /></div>
-        {index > 0 && <small>{previous === null ? '—' : pct(1 - previous) + ' drop-off from the previous step'}</small>}
+        {index > 0 && <small>{share === null ? '—' : pct(1 - share) + ' drop-off from the previous step'}</small>}
       </li>;
     })}</ol>
   </Panel>;
@@ -216,8 +218,6 @@ function ReportContent({ tab, data, currency, select, drill }: {
   tab: Tab; data: Report; currency: string; select: (tab: Tab) => void; drill: (campaign: Campaign) => void;
 }) {
   const { can } = usePluginPermissions();
-  const settings = usePluginSettings();
-  const funnel = settings.data?.onboardingMode === 'first-match' ? [data.new_players, data.first_match_players] : data.funnel;
   const net = data.finance.purchases + data.finance.ads - data.finance.refunds;
   if (tab === 'Campaigns') return <Campaigns rows={data.campaigns} currency={currency} drill={drill} />;
   if (tab === 'Retention') return <div className="gg-stack">
@@ -234,7 +234,7 @@ function ReportContent({ tab, data, currency, select, drill }: {
     </Panel>
   </div>;
   if (tab === 'Progression') return <div className="gg-stack">
-    <Funnel funnel={funnel} />
+    <Funnel newPlayers={data.new_players} firstMatchPlayers={data.first_match_players} />
     <Panel title="Progression by category">
       <Table columns={['Category', 'Starts', 'Completions', 'Failures']} rows={data.levels.map(row =>
         [row.level, count(row.started), count(row.completed), count(row.failed)])} empty="No progression events in this period." />
@@ -270,7 +270,7 @@ function ReportContent({ tab, data, currency, select, drill }: {
     {!data.sessions && <div className="gg-empty gg-start">
       <span>No sessions match this view.</span><button type="button" onClick={() => select('Setup')}>Connect your game</button>
     </div>}
-    <div className="gg-split"><Activity trend={data.trend} /><Funnel funnel={funnel} /></div>
+    <div className="gg-split"><Activity trend={data.trend} /><Funnel newPlayers={data.new_players} firstMatchPlayers={data.first_match_players} /></div>
     <Panel title="Match engagement" detail="Players who completed a match and the total number of completions.">
       <div className="gg-pairs"><span><strong>{count(data.match_players)}</strong> {data.match_players === 1 ? 'player' : 'players'}</span><span><strong>{count(data.matches)}</strong> {data.matches === 1 ? 'match' : 'matches'}</span></div>
     </Panel>

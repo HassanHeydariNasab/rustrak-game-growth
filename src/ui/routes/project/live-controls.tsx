@@ -69,7 +69,7 @@ function ConfigEditor({ history, writable }: { history: Revision[]; writable: bo
       </form>
       {(status || publish.isError) && <p role="status">{status || problem(publish.error)}</p>}
       <details className="gg-example"><summary>Configuration example</summary>
-        <pre>{json({ values: { default_turn_based: false }, rollouts: [{ key: 'default_turn_based', value: true, percent: 10, platform: 'web', build: '0.2.4' }] })}</pre>
+        <pre>{json({ values: { show_hints: false }, rollouts: [{ key: 'show_hints', value: true, percent: 10, platform: 'web', build: '0.2.4' }] })}</pre>
       </details>
     </section>
     <section className="gg-panel">
@@ -121,8 +121,8 @@ function Experiments({ experiments, outcomes, writable }: { experiments: Experim
     {writable && <section className="gg-panel">
       <header><h2>Start an A/B test</h2><p>Eligible players split 50/50. Use a game parameter that already has a safe client default.</p></header>
       <form className="gg-form" onSubmit={launch}>
-        <label>Experiment key <input name="key" required pattern="[a-z][a-z0-9_]*" maxLength={64} placeholder="first_match_pace" /></label>
-        <label>Game parameter <input name="parameter" required pattern="[a-z][a-z0-9_]*" maxLength={64} placeholder="default_turn_based" /></label>
+        <label>Experiment key <input name="key" required pattern="[a-z][a-z0-9_]*" maxLength={64} placeholder="first_match_hints" /></label>
+        <label>Game parameter <input name="parameter" required pattern="[a-z][a-z0-9_]*" maxLength={64} placeholder="show_hints" /></label>
         <Target any />
         <label>Exact build <input name="build" maxLength={100} placeholder="All builds" /></label>
         <label>Eligible traffic (%) <input name="traffic" type="number" min="1" max="100" defaultValue="10" required /></label>

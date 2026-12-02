@@ -81,7 +81,6 @@ CREATE TABLE experiment_exposures (
 );
 CREATE INDEX experiment_exposure_retention ON experiment_exposures(created_at);
 
-
 CREATE INDEX game_growth_logs_event ON public.logs (
     project_id, (attributes->'event_id'->>'value'), ingested_at, id
 ) WHERE attributes->'telemetry.source'->>'value' = 'gameplay';
@@ -104,7 +103,6 @@ WITH candidates AS (
         left(coalesce(attributes->'device'->>'value', ''), 120) AS device,
         left(coalesce(attributes->'os'->>'value', ''), 120) AS os,
         left(coalesce(attributes->'browser'->>'value', ''), 120) AS browser,
-        left(coalesce(attributes->'level'->>'value', ''), 96) AS level,
         CASE WHEN attributes->'duration_s'->>'value' ~ '^[0-9]{1,5}$'
             THEN least((attributes->'duration_s'->>'value')::bigint, 86400)
             ELSE 0 END AS duration_s,
@@ -120,7 +118,7 @@ WITH candidates AS (
         attributes
     FROM public.logs
     WHERE attributes->'telemetry.source'->>'value' = 'gameplay'
-      AND body IN ('session_start', 'session_end', 'tutorial_start', 'tutorial_complete', 'progression')
+      AND body IN ('session_start', 'session_end', 'progression')
 ), events AS (
     SELECT DISTINCT ON (project_id, event_id) *
     FROM candidates
@@ -134,7 +132,7 @@ SELECT DISTINCT ON (project_id, platform, player_id,
     CASE WHEN kind IN ('session_start', 'session_end') THEN kind ELSE '' END,
     CASE WHEN kind IN ('session_start', 'session_end') THEN session_id ELSE event_id END)
     project_id, event_id, player_id, session_id, platform, kind, occurred_at,
-    source, campaign, build, device, os, browser, level, duration_s, country, language,
+    source, campaign, build, device, os, browser, duration_s, country, language,
     status, category, subcategory, attempt_id, attributes
 FROM events
 ORDER BY project_id, platform, player_id,
@@ -171,16 +169,72 @@ CREATE TRIGGER game_growth_first_session AFTER INSERT ON public.logs FOR EACH RO
     WHEN (NEW.body = 'session_start' AND NEW.attributes->'telemetry.source'->>'value' = 'gameplay')
     EXECUTE FUNCTION capture_first_session();
 
--- Include gameplay logs emitted before this schema was installed.
-INSERT INTO acquisition (project_id, platform, player_id, first_seen, first_event_id, source, campaign)
-SELECT DISTINCT ON (project_id, platform, player_id)
-    project_id, platform, player_id, occurred_at, event_id, source, campaign
-FROM gameplay WHERE kind = 'session_start'
-ORDER BY project_id, platform, player_id, occurred_at, event_id;
-
 GRANT USAGE ON SCHEMA game_growth TO game_growth;
 GRANT SELECT ON gameplay TO game_growth;
 GRANT SELECT ON acquisition TO game_growth;
 GRANT SELECT, INSERT, UPDATE, DELETE ON finance, config_revisions, experiments, experiment_exposures TO game_growth;
+
+CREATE ROLE game_growth_widget NOLOGIN;
+GRANT game_growth_widget TO game_growth;
+GRANT USAGE ON SCHEMA game_growth TO game_growth_widget;
+
+-- These views apply a second project boundary independently of user SQL.
+CREATE VIEW game_growth.widget_players WITH (security_barrier = true) AS
+SELECT platform, player_id, first_seen, source, campaign
+FROM game_growth.acquisition
+WHERE project_id = nullif(current_setting('game_growth.widget_project', true), '')::bigint;
+
+CREATE VIEW game_growth.widget_gameplay WITH (security_barrier = true) AS
+SELECT event_id, player_id, session_id, platform, kind, occurred_at,
+       source, campaign, build, device, os, browser, duration_s, country, language,
+       status, category, subcategory, attempt_id, attributes
+FROM game_growth.gameplay
+WHERE project_id = nullif(current_setting('game_growth.widget_project', true), '')::bigint;
+
+CREATE VIEW game_growth.widget_events WITH (security_barrier = true) AS
+WITH project_logs AS (
+    SELECT id, body AS kind, "timestamp" AS occurred_at, ingested_at, attributes,
+           CASE WHEN attributes->'telemetry.source'->>'value' = 'gameplay' THEN 'gameplay' ELSE 'landing' END
+               AS event_source
+    FROM public.logs
+    WHERE project_id = nullif(current_setting('game_growth.widget_project', true), '')::integer
+      AND (attributes->'telemetry.source'->>'value' = 'landing'
+           OR (attributes->'telemetry.source'->>'value' = 'gameplay'
+               AND body IN ('session_start', 'session_end', 'progression')))
+)
+SELECT id, kind, occurred_at, ingested_at, event_source,
+       CASE event_source WHEN 'gameplay' THEN attributes->'platform'->>'value'
+                         ELSE attributes->'app.platform'->>'value' END AS platform,
+       CASE event_source WHEN 'gameplay' THEN attributes->'player_id'->>'value'
+                         ELSE attributes->'player.id'->>'value' END AS player_id,
+       CASE event_source WHEN 'gameplay' THEN attributes->'session_id'->>'value'
+                         ELSE attributes->'marketing.session_id'->>'value' END AS session_id,
+       CASE event_source WHEN 'gameplay' THEN attributes->'source'->>'value'
+                         ELSE attributes->'utm_source'->>'value' END AS source,
+       CASE event_source WHEN 'gameplay' THEN attributes->'campaign'->>'value'
+                         ELSE attributes->'utm_campaign'->>'value' END AS campaign,
+       attributes->'marketing.referrer'->>'value' AS referrer,
+       attributes->'language'->>'value' AS language,
+       attributes->'os'->>'value' AS os,
+       attributes->'browser'->>'value' AS browser,
+       attributes->'device'->>'value' AS device,
+       attributes->'country'->>'value' AS country,
+       attributes->'ip_address'->>'value' AS ip_address,
+       attributes->'placement'->>'value' AS placement,
+       attributes->'page_path'->>'value' AS page_path,
+       attributes->'target_path'->>'value' AS target_path,
+       attributes->'build'->>'value' AS build,
+       attributes->'category'->>'value' AS category,
+       attributes->'status'->>'value' AS status,
+       attributes->'attempt_id'->>'value' AS attempt_id,
+       CASE WHEN jsonb_typeof(attributes->'duration_s'->'value') = 'number'
+            THEN (attributes->'duration_s'->>'value')::numeric END AS duration_s,
+       CASE WHEN jsonb_typeof(attributes->'value'->'value') = 'number'
+            THEN (attributes->'value'->>'value')::numeric END AS value,
+       CASE WHEN pg_column_size(attributes) <= 16384 THEN attributes END AS attributes
+FROM project_logs;
+
+GRANT SELECT ON game_growth.widget_events, game_growth.widget_gameplay, game_growth.widget_players
+TO game_growth_widget;
 
 COMMIT;

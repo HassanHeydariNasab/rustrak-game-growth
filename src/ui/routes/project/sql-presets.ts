@@ -178,7 +178,7 @@ ORDER BY active_players DESC, device, country, language`,
   count(DISTINCT attempt_id) FILTER (WHERE status = 'FAIL') AS abandoned
 FROM gameplay
 WHERE kind = 'progression'
-  AND (attributes->'telemetry.match'->'value' = 'true'::jsonb OR subcategory = 'match')
+  AND (attributes->'telemetry.match'->'value' = 'true'::jsonb)
   AND ${recentGameplay}
 GROUP BY 1
 ORDER BY started DESC
