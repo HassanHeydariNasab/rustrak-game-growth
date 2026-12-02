@@ -1,0 +1,27 @@
+# Generated Rust, JavaScript, and Rustrak plugin files
+/target/
+/postgres/target/
+/dist/
+/node_modules/
+/.rustrak/
+/src/public/sql-renderers.js
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+
+# Local databases, logs, and Python caches
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+*.log
+__pycache__/
+*.py[cod]

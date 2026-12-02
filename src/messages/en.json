@@ -1,0 +1,25 @@
+{
+  "nav": {
+    "growth": "Game Growth"
+  },
+  "permissions": {
+    "analytics": {
+      "label": "Game analytics",
+      "description": "Run project-scoped SQL widgets and view landing, player, campaign, and revenue reports."
+    },
+    "finance": {
+      "label": "Game finance",
+      "description": "Submit verified revenue, refunds, and campaign spend."
+    },
+    "controls": {
+      "label": "Live controls",
+      "description": "Publish remote configuration and manage experiments."
+    }
+  },
+  "settings": {
+    "onboardingMode": {
+      "label": "Onboarding path",
+      "description": "Choose whether the dashboard measures tutorial steps before the first match."
+    }
+  }
+}

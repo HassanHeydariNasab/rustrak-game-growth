@@ -1,0 +1,20 @@
+# The Rust side of the plugin: everything under src/server/. Its crate root,
+# .rustrak/lib.rs, is written by rustrak-plugin from those folders.
+[package]
+name = "game-growth"
+version = "0.4.14"
+edition = "2024"
+publish = false
+
+[lib]
+path = ".rustrak/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+rustrak-plugin = "=0.36.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+# A plugin builds on its own, never as part of a parent workspace.
+[workspace]

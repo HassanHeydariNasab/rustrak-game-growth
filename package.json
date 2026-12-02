@@ -1,0 +1,27 @@
+{
+  "name": "game-growth",
+  "version": "0.4.14",
+  "description": "Campaign attribution, player retention, progression and revenue for games.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node deploy/build-widget-renderers.mjs && rustrak-plugin build",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@rustrak/plugin": "0.36.1",
+    "@rustrak/ui": "0.36.1",
+    "@tanstack/react-query": "^5.100.0",
+    "@types/react": "^19.0.0",
+    "react": "^19.0.0",
+    "typescript": "^6.0.0",
+    "use-intl": "^4.0.0",
+    "vite": "^8.4.0"
+  },
+  "dependencies": {
+    "@tanstack/react-table": "^8.21.3",
+    "react-dom": "^19.3.1",
+    "react-is": "^19.3.1",
+    "recharts": "^3.11.3"
+  }
+}

@@ -1,0 +1,5 @@
+FROM debian:trixie-slim
+COPY --chown=65532:65532 game-growth-postgres /usr/local/bin/game-growth-postgres
+USER 65532:65532
+EXPOSE 8081
+ENTRYPOINT ["/usr/local/bin/game-growth-postgres"]

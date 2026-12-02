@@ -1,0 +1,13 @@
+# Game Growth
+
+Game Growth brings campaign attribution, player retention, onboarding, level progression, device breakdowns, and revenue into a Rustrak project.
+
+Enable the plugin on a project, then open **Game Growth → Setup** for the event endpoint and campaign link builder. The source distribution includes a Godot adapter and an integration guide for Android and web.
+
+**Game Growth → Widgets** runs read-only SQL against landing and gameplay datasets. Start with a preset for landing views, Android download clicks, campaigns, active players, or playtime, then choose a table, chart, or single number.
+
+The Rustrak project’s **Logs** page shows structured gameplay events. Search for `telemetry.source:gameplay` and expand a row to see its stored attributes.
+
+The analytics permission covers reports and raw game events. The finance permission covers trusted backend submission of purchases, ad revenue, refunds and spend.
+
+Remote config supports version history, rollback, platform and build targeting, and staged rollouts. A/B tests use stable assignments, explicit exposure, mature outcome windows, and exposure balance checks.
