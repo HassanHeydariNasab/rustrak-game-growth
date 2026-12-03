@@ -191,6 +191,7 @@ func begin_session() -> void:
 	_session_started_at = int(Time.get_unix_time_from_system())
 	var start := _event("session_start", _session_id)
 	start["occurred_at"] = _session_started_at
+	start["sentry.environment"] = "production"
 	_session_end = start.duplicate()
 	_session_end["kind"] = "session_end"
 	_session_end["event_id"] = _id()

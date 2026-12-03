@@ -64,8 +64,8 @@ Required fields are `event_id`, `player_id`, `session_id`, `platform` (`android`
 
 | Event | When to send it |
 | --- | --- |
-| `session_start` | A player starts playing. Include campaign, build, and device metadata where available. |
-| `session_end` | A session ends. Include its elapsed playtime in `duration_s`. |
+| `session_start` | A player starts playing. Include campaign, build, and device metadata where available. The Godot adapter sets `sentry.environment` to `production`. |
+| `session_end` | A session ends. Include its elapsed playtime in `duration_s`. The Godot adapter carries over `sentry.environment` from the session start. |
 | `progression` | A gameplay attempt starts or ends. Include `status` (`START`, `FAIL`, or `COMPLETE`) and a nonempty `category`. Optional fields are the numeric `value` and the strings `result` and `subcategory`. |
 
 Send level starts and outcomes as `progression` with the stable level ID as `category`. The Godot level helpers take any `subcategory` string as an optional second argument. The Progression report counts starts, completions, and failures by category regardless of subcategory.
