@@ -85,6 +85,26 @@ CREATE INDEX game_growth_logs_event ON public.logs (
     project_id, (attributes->'event_id'->>'value'), ingested_at, id
 ) WHERE attributes->'telemetry.source'->>'value' = 'gameplay';
 
+-- Look up a bounded set of event IDs against the log index without running
+-- the full gameplay report or granting the service access to public.logs.
+CREATE VIEW session_receipts AS
+SELECT project_id, attributes->'platform'->>'value' AS platform,
+       attributes->'player_id'->>'value' AS player_id,
+       attributes->'event_id'->>'value' AS event_id
+FROM public.logs
+WHERE attributes->'telemetry.source'->>'value' = 'gameplay'
+  AND body IN ('session_start', 'session_end');
+GRANT SELECT ON session_receipts TO game_growth;
+
+-- A checkpoint may be submitted by the SDK on a later launch.
+CREATE FUNCTION event_time(kind text, logged timestamptz, fields jsonb)
+RETURNS timestamptz LANGUAGE sql STABLE AS $$
+    SELECT CASE WHEN kind IN ('session_start', 'session_end') AND fields->'occurred_at'->>'value' ~ '^[0-9]{10}$'
+        THEN greatest(logged - interval '720 hours',
+                      least(logged, to_timestamp((fields->'occurred_at'->>'value')::bigint)))
+        ELSE logged END
+$$;
+
 -- The Rustrak project and log timestamps are authoritative. Public DSN
 -- writers can send arbitrary attributes, so protect report casts and IDs.
 CREATE VIEW gameplay AS
@@ -95,7 +115,7 @@ WITH candidates AS (
         attributes->'player_id'->>'value' AS player_id,
         attributes->'platform'->>'value' AS platform,
         body AS kind,
-        floor(extract(epoch FROM "timestamp"))::bigint AS occurred_at,
+        floor(extract(epoch FROM event_time(body, "timestamp", attributes)))::bigint AS occurred_at,
         ingested_at,
         left(coalesce(attributes->'source'->>'value', ''), 120) AS source,
         left(coalesce(attributes->'campaign'->>'value', ''), 120) AS campaign,
@@ -118,7 +138,7 @@ WITH candidates AS (
         attributes
     FROM public.logs
     WHERE attributes->'telemetry.source'->>'value' = 'gameplay'
-      AND body IN ('session_start', 'session_end', 'progression')
+      AND body IN ('session_start', 'session_end', 'progression', 'tutorial_start', 'tutorial_complete', 'tutorial_skip')
 ), events AS (
     SELECT DISTINCT ON (project_id, event_id) *
     FROM candidates
@@ -154,7 +174,7 @@ BEGIN
         AND event_value ~ '^[A-Za-z0-9_:.-]{1,96}$'
         AND (NEW.attributes->'session_id'->>'value') ~ '^[A-Za-z0-9_:.-]{1,96}$' THEN
         INSERT INTO acquisition (project_id, platform, player_id, first_seen, first_event_id, source, campaign)
-        VALUES (NEW.project_id, platform_value, player_value, floor(extract(epoch FROM NEW."timestamp"))::bigint,
+        VALUES (NEW.project_id, platform_value, player_value, floor(extract(epoch FROM event_time(NEW.body, NEW."timestamp", NEW.attributes)))::bigint,
                 event_value, left(coalesce(NEW.attributes->'source'->>'value', ''), 120),
                 left(coalesce(NEW.attributes->'campaign'->>'value', ''), 120))
         ON CONFLICT (project_id, platform, player_id) DO UPDATE
@@ -193,26 +213,26 @@ WHERE project_id = nullif(current_setting('game_growth.widget_project', true), '
 
 CREATE VIEW game_growth.widget_events WITH (security_barrier = true) AS
 WITH project_logs AS (
-    SELECT id, body AS kind, "timestamp" AS occurred_at, ingested_at, attributes,
+    SELECT id, body AS kind, game_growth.event_time(body, "timestamp", attributes) AS occurred_at, ingested_at, attributes,
            CASE WHEN attributes->'telemetry.source'->>'value' = 'gameplay' THEN 'gameplay' ELSE 'landing' END
                AS event_source
     FROM public.logs
     WHERE project_id = nullif(current_setting('game_growth.widget_project', true), '')::integer
-      AND (attributes->'telemetry.source'->>'value' = 'landing'
-           OR (attributes->'telemetry.source'->>'value' = 'gameplay'
-               AND body IN ('session_start', 'session_end', 'progression')))
+      AND attributes->'telemetry.source'->>'value' IN ('landing', 'gameplay')
 )
 SELECT id, kind, occurred_at, ingested_at, event_source,
-       CASE event_source WHEN 'gameplay' THEN attributes->'platform'->>'value'
+       CASE event_source WHEN 'gameplay' THEN coalesce(attributes->'platform'->>'value', attributes->'app.platform'->>'value')
                          ELSE attributes->'app.platform'->>'value' END AS platform,
-       CASE event_source WHEN 'gameplay' THEN attributes->'player_id'->>'value'
+       CASE event_source WHEN 'gameplay' THEN coalesce(attributes->'player_id'->>'value', attributes->'user.id'->>'value')
                          ELSE attributes->'player.id'->>'value' END AS player_id,
        CASE event_source WHEN 'gameplay' THEN attributes->'session_id'->>'value'
                          ELSE attributes->'marketing.session_id'->>'value' END AS session_id,
        CASE event_source WHEN 'gameplay' THEN attributes->'source'->>'value'
-                         ELSE attributes->'utm_source'->>'value' END AS source,
+                         ELSE coalesce(nullif(attributes->'utm_source'->>'value', ''),
+                                       nullif(attributes->'marketing.referrer'->>'value', ''), 'direct') END AS source,
        CASE event_source WHEN 'gameplay' THEN attributes->'campaign'->>'value'
                          ELSE attributes->'utm_campaign'->>'value' END AS campaign,
+       attributes->'installer'->>'value' AS installer,
        attributes->'marketing.referrer'->>'value' AS referrer,
        attributes->'language'->>'value' AS language,
        attributes->'os'->>'value' AS os,

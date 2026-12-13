@@ -1,5 +1,39 @@
 use rustrak_plugin::prelude::*;
 use serde::Deserialize;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReceiptRequest {
+    player_id: String,
+    platform: String,
+    event_ids: Vec<String>,
+}
+
+pub(crate) fn receipts(ctx: &Ctx, Json(input): Json<ReceiptRequest>) -> Result<Json<Vec<String>>> {
+    if !identifier(&input.player_id)
+        || !matches!(input.platform.as_str(), "android" | "web")
+        || !(1..=32).contains(&input.event_ids.len())
+        || !input.event_ids.iter().all(|id| identifier(id))
+    {
+        return Err(invalid(
+            "expected a player, platform and 1 to 32 session event IDs",
+        ));
+    }
+    // Only acknowledge IDs the caller supplied. No log contents leave this route.
+    let received = ctx.db().scalar(
+        "SELECT coalesce(json_agg(DISTINCT event_id), '[]'::json) AS received
+         FROM session_receipts WHERE project_id = ?1 AND platform = ?2 AND player_id = ?3
+           AND event_id = ANY(string_to_array(?4, ','))",
+        params![
+            ctx.project()?,
+            input.platform,
+            input.player_id,
+            input.event_ids.join(",")
+        ],
+    )?;
+    Ok(Json(received))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Finance {

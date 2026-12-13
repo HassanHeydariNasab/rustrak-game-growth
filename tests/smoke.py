@@ -299,6 +299,59 @@ request("POST", base + "/experiments/state", 204, {"experiment_key": "hints", "s
 paused, _ = request("POST", base + "/config/evaluate", 200, tester, actor=False, headers=key_headers)
 assert paused["assignments"] == {} and paused["values"] == {"show_hints": True}
 
+# The Godot browser SDK batches logs without an envelope event_id. One
+# trace can contain multiple events, including a recovered session end.
+sdk_items = []
+for name in ["session_start", "tutorial_start", "tutorial_complete", "session_end"]:
+    fields = {
+        "telemetry.source": "gameplay", "platform": "android", "player_id": "sdk-player",
+        "session_id": "sdk-session", "event_id": "sdk-" + name,
+        "source": "cafebazaar", "installer": "com.farsitel.bazaar",
+        "occurred_at": day - (3700 if name == "session_start" else 3600),
+    }
+    sdk_items.append({
+        "body": name, "level": "info", "timestamp": day, "trace_id": "a" * 32,
+        "attributes": {k: {"type": "integer" if isinstance(v, int) else "string", "value": v}
+                       for k, v in fields.items()},
+    })
+batch = "\n".join(json.dumps(part) for part in (
+    {"sdk": {"name": "sentry.javascript.godot", "version": "2.6.0"}},
+    {"type": "log", "item_count": len(sdk_items), "content_type": "application/vnd.sentry.items.log+json"},
+    {"version": 2, "items": sdk_items},
+)).encode()
+request("POST", f"/api/{project['id']}/envelope/?sentry_key={key}&sentry_version=7",
+        200, batch, actor=False, headers={"Content-Type": "text/plain;charset=UTF-8"})
+assert sql("SELECT count(*) AS n FROM gameplay WHERE player_id = 'sdk-player'")["rows"] == [{"n": 4}]
+assert sql("""SELECT first_seen, occurred_at FROM gameplay
+              WHERE event_id = 'sdk-session_start'""")["rows"] == [
+    {"first_seen": day - 3700, "occurred_at": day - 3700}
+]
+assert sql("""SELECT source, installer, extract(epoch FROM occurred_at)::bigint AS ended
+              FROM events WHERE player_id = 'sdk-player' AND kind = 'session_end'""")["rows"] == [
+    {"source": "cafebazaar", "installer": "com.farsitel.bazaar", "ended": day - 3600}
+]
+collect(event("organic", "landing_view", 0, 0, **{"marketing.referrer": "example.org"}),
+        event_source="landing")
+assert sql("SELECT source FROM events WHERE referrer = 'example.org'")["rows"] == [{"source": "example.org"}]
+
+# The public receipt lookup only confirms supplied session event IDs from one player.
+receipt_path = base + "/sessions/receipts"
+lookup = {"platform": "android", "player_id": "sdk-player",
+          "event_ids": ["sdk-session_end", "sdk-tutorial_start", "missing"]}
+def receipts(data, expected=200):
+    return request("POST", receipt_path, expected, data, actor=False, headers=key_headers)[0]
+
+assert receipts(lookup) == ["sdk-session_end"]
+assert receipts(lookup | {"platform": "web"}) == []
+assert receipts(lookup | {"player_id": "player-1"}) == []
+assert receipts({"platform": "web", "player_id": "player-1", "event_ids": ["initial"]}) == ["initial"]
+receipts(lookup | {"event_ids": ["sdk-session_end,missing"]}, 400)
+receipts(lookup | {"event_ids": ["missing"] * 33}, 400)
+request("POST", receipt_path, 401, lookup, actor=False)
+other_key = other["dsn"].split("://", 1)[1].split("@", 1)[0]
+assert request("POST", other_base + "/sessions/receipts", 200, lookup, actor=False,
+               headers={"X-Rustrak-Key": other_key})[0] == []
+
 if args.browser_state:
     args.browser_state.touch(mode=0o600)
     args.browser_state.write_text(json.dumps({
@@ -306,4 +359,4 @@ if args.browser_state:
         "project": project["id"],
         "cookies": [{"name": c.name, "value": c.value, "url": origin} for c in cookie_jar],
     }))
-print("Rustrak smoke test passed: attribution, retention, deduplication, CORS, finance, filters, SQL widgets, landing and gameplay logs, project isolation, config and experiments.")
+print("Rustrak smoke test passed: session receipts, attribution, retention, deduplication, CORS, finance, filters, SQL widgets, landing and gameplay logs, project isolation, config and experiments.")

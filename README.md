@@ -8,7 +8,7 @@ Game Growth reports read gameplay directly from the Rustrak PostgreSQL database.
 
 1. Initialize the Rustrak database and create a dedicated database login named `game_growth`. Apply [postgres/logs-schema.sql](postgres/logs-schema.sql) to the Rustrak database as its administrator.
 2. Build the analytics image with `deploy/build-postgres-image.sh`. Set its `DATABASE_URL` to the Rustrak database using the Game Growth login. Keep `RUSTRAK_INTERNAL_URL` pointed at Rustrak. Set `RUSTRAK_DEPLOY_HOST` to your Rustrak hostname for the analytics routes in the [deployment compose file](deploy/rustrak.postgres.compose.yaml).
-3. Upload `dist/game-growth-0.4.16.rtp` under **Settings → Plugins**. Enable it for the game projects and grant access to **Game analytics**, **Game finance**, or **Live controls** as appropriate.
+3. Upload `dist/game-growth-0.4.17.rtp` under **Settings → Plugins**. Enable it for the game projects and grant access to **Game analytics**, **Game finance**, or **Live controls** as appropriate.
 
 To build the dashboard and authentication package, use official Node.js with TypeScript type stripping and built-in SQLite support for the build tool, plus Rust 1.98 or later. Run `rustup target add wasm32-wasip2`, `npm ci`, `npm run build`, and `npm run check`. The native service builds separately with `cargo build --manifest-path postgres/Cargo.toml --release --locked`.
 
@@ -33,7 +33,7 @@ Clients send gameplay log envelopes to Rustrak's DSN endpoint. Gameplay reports 
 
 ## Wire the Godot game
 
-Copy [godot/game_growth.gd](godot/game_growth.gd) into your Godot 4.5+ game and register it as the `GameGrowth` autoload. Call `configure` after your analytics opt-in. Use `begin_session()` when the game opens or returns to the foreground and `end_session()` when it closes or goes to the background. A visit can contain multiple matches. The native adapter recovers an unclosed visit from its last saved duration after relaunch. For a web export, use the `session_checkpoint` signal to persist a checkpoint and send the final event from the page lifecycle handler. Completed session durations are reported separately from the count of started sessions.
+Install [Sentry Godot 2.6.0](https://docs.sentry.io/platforms/godot/) and initialize the SDK with your Rustrak DSN before configuring the adapter. Copy [godot/game_growth.gd](godot/game_growth.gd) into your Godot 4.5+ game and register it as the `GameGrowth` autoload. Call `configure` after your analytics opt-in. Use `begin_session()` when the game opens or returns to the foreground and `end_session()` when it closes or goes to the background. A visit can contain multiple matches. The native adapter recovers an unclosed visit from its last saved duration after relaunch. If a web page lifecycle handler sends the final event, set `GameGrowth.web_session_end_delivery = true` and persist the checkpoint from the `session_checkpoint` signal. Completed session durations are reported separately from the count of started sessions.
 
 ```gdscript
 var attempt_id := Crypto.new().generate_random_bytes(16).hex_encode()
@@ -50,17 +50,21 @@ GameGrowth.level_completed("level-1")
 GameGrowth.end_session()
 ```
 
-The adapter keeps up to 500 queued events, retries transient failures, and reuses the event IDs for retries. It generates an opaque local player ID by default. To associate verified revenue with a player, pass your own opaque backend-issued analytics ID and use the same value in the finance record. Supply it before the first session. Player identity is scoped to each platform, so the same ID on Android and web counts as two platform players.
+On Android, call `end_session()` before quitting the scene tree. The adapter checkpoints playtime every five seconds and requests an immediate Sentry flush on each start and end. It saves up to 32 unconfirmed session events and discards entries older than 30 days on load. It checks for receipts while the app is active and resends missing events through Sentry with the original IDs and times. Recovery after process death requires a relaunch.
+
+Deploy the database definitions, analytics service and proxy rule before shipping the Android adapter. The adapter sends `POST /api/projects/{project_id}/plugins/game-growth/sessions/receipts` with the DSN public key in `X-Rustrak-Key` and a JSON body containing `platform`, `player_id` and `event_ids` (1–32 IDs). The response is a JSON array of supplied IDs found in that player's session logs for the project and platform.
+
+The Sentry SDK handles log transport. The adapter queues up to 500 experiment exposures and retries transient failures. It generates an opaque local player ID by default. To associate verified revenue with a player, pass your own opaque backend-issued analytics ID and use the same value in the finance record. Supply it before the first session. Player identity is scoped to each platform, so the same ID on Android and web counts as two platform players.
 
 - **Web.** The adapter reads the initial page's UTM query string and records a coarse browser family. If a landing page redirects to the game, forward the campaign query parameters. Verify the event endpoint is allowed by your game's Content Security Policy.
-- **Android.** Use the dashboard to build a Google Play URL. Retrieve its referrer with your Android Play Install Referrer integration, then pass the decoded query string as `install_referrer` before the first session. The adapter accepts first-touch campaign data from your own referrer integration.
+- **Android.** Use the dashboard to build a Google Play URL. Retrieve its referrer with your Android Play Install Referrer integration, then pass the decoded query string as `install_referrer` before the first session. Supply the installing package name as `{"installer": package_name}` in the sixth argument to `configure`. Only look up the Play referrer for `com.android.vending`. The adapter records the installer as source and keeps the UTM parameters separate.
 - **Both exports.** Use the game's Rustrak DSN from **Project Settings → SDK**. Call `disable()` to stop collection and discard local identity and unsent events. Set Rustrak Logs retention to match your reporting window. A window of at least 90 days covers all views. First-touch acquisition rows are kept separately so history expiry cannot turn returning players into new players.
 
 ## Send events directly
 
 POST a Sentry log envelope to `/api/{project_id}/envelope/` using the project's Rustrak DSN key. Use the event kind as the log body, the occurrence time as the log timestamp, and `telemetry.source:gameplay` as a typed string attribute. Include the gameplay fields as typed attributes. Reuse the log envelope ID and bytes when retrying delivery.
 
-Required fields are `event_id`, `player_id`, `session_id`, `platform` (`android`, `web`), `kind`, and `occurred_at` (Unix seconds). Opaque IDs use ASCII letters, digits, hyphens, underscores, colons, and periods, up to 96 characters. Optional fields are `source`, `campaign`, `build`, `device`, `os`, `browser`, `duration_s`, `country`, and `language`. Country accepts a two-letter code from the game or its backend. Language accepts a locale such as `pt-BR`. The Godot adapter sends the device locale and accepts country as the optional fifth argument to `configure`. The adapter retries recent queued events for up to 30 days. Reports deduplicate event IDs and session markers.
+Required fields are `event_id`, `player_id`, `session_id`, `platform` (`android`, `web`), `kind`, and `occurred_at` (Unix seconds). Opaque IDs use ASCII letters, digits, hyphens, underscores, colons, and periods, up to 96 characters. Optional fields are `source`, `campaign`, `build`, `device`, `os`, `browser`, `duration_s`, `country`, and `language`. Country accepts a two-letter code from the game or its backend. Language accepts a locale such as `pt-BR`. The Godot adapter sends the device locale and accepts country as the optional fifth argument to `configure`. The adapter retains pending exposures for up to 30 days. Reports deduplicate event IDs and session markers.
 
 | Event | When to send it |
 | --- | --- |
@@ -72,7 +76,7 @@ Send level starts and outcomes as `progression` with the stable level ID as `cat
 
 Send match starts, completions and abandons as `progression` with the boolean attribute `telemetry.match` set to `true`. Reuse the same `attempt_id` for the start and outcome, including across visits. The first-match funnel counts records with `status:COMPLETE`.
 
-Games can send custom typed attributes, including JSON arrays and objects. Pass them as the final dictionary argument to Godot's `progression()` or include them in a direct log envelope. In SQL, use `attributes->'field_name'->'value'` to preserve the JSON type.
+Games can send custom typed attributes, including JSON arrays and objects. The Godot SDK serializes arrays and dictionaries from `progression()` as JSON strings. Direct envelopes support nested JSON. In SQL, use `attributes->'field_name'->'value'` to preserve the JSON type.
 
 Public gameplay telemetry is suitable for product metrics. Server-authoritative verification is needed when gameplay events feed rewards, accounting, or other protected decisions. Avoid putting personal data or raw device identifiers in analytics labels.
 

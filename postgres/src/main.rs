@@ -128,9 +128,13 @@ impl Permission {
 fn permission(method: &Method, route: &str) -> Option<Permission> {
     match (method, route) {
         (&Method::GET, "report" | "controls" | "widgets/fields") => Some(Permission::Analytics),
-        (&Method::POST, "config/evaluate" | "experiments/expose" | "experiments/expose/ack") => {
-            Some(Permission::Public)
-        }
+        (
+            &Method::POST,
+            "sessions/receipts"
+            | "config/evaluate"
+            | "experiments/expose"
+            | "experiments/expose/ack",
+        ) => Some(Permission::Public),
         (&Method::POST, "widgets/sql") => Some(Permission::WidgetSql),
         (&Method::POST, "config/preview") => Some(Permission::Preview),
         (&Method::POST, "config/publish" | "experiments/create" | "experiments/state") => {
@@ -160,6 +164,7 @@ fn dispatch(ctx: &Ctx, route: &str, search: &str, payload: &Bytes) -> Result<Res
         "widgets/sql" => widget_sql::run(ctx, body(payload)?)?.into_response(),
         "widgets/fields" => widget_sql::fields(ctx)?.into_response(),
         "finance" => events::record_finance(ctx, body(payload)?)?.into_response(),
+        "sessions/receipts" => events::receipts(ctx, body(payload)?)?.into_response(),
         "config/evaluate" => controls::evaluate(ctx, body(payload)?)?.into_response(),
         "config/preview" => controls::preview(ctx, body(payload)?)?.into_response(),
         "config/publish" => controls::publish(ctx, body(payload)?)?.into_response(),

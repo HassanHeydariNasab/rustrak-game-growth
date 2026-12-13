@@ -81,7 +81,7 @@ dependencies = [
 
 [[package]]
 name = "game-growth"
-version = "0.4.16"
+version = "0.4.17"
 dependencies = [
  "rustrak-plugin",
  "serde",
