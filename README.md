@@ -1,6 +1,6 @@
 # Game Growth for Rustrak
 
-Game Growth is a project-scoped analytics plugin for Rustrak 0.37.0. It connects campaign acquisition to exact-day retention, a first-match funnel, progression outcomes, device/build breakdowns, and revenue. The dashboard includes a campaign link builder, campaign drill-down, CSV export, and manual campaign spend entry. The Widgets tab adds customizable player reports. Rustrak project Logs includes structured gameplay events. Live controls add remote configuration, staged rollouts, and A/B tests.
+Game Growth is a project-scoped analytics plugin for Rustrak 0.37.0 and later. It connects campaign acquisition to exact-day retention, a first-match funnel, progression outcomes, device/build breakdowns, and revenue. The dashboard includes a campaign link builder, campaign drill-down, CSV export, and manual campaign spend entry. The Widgets tab adds customizable player reports. Rustrak project Logs includes structured gameplay events. Live controls add remote configuration, staged rollouts, and A/B tests.
 
 ## Deploy with PostgreSQL
 
@@ -8,7 +8,7 @@ Game Growth reports read gameplay directly from the Rustrak PostgreSQL database.
 
 1. Initialize the Rustrak database and create a dedicated database login named `game_growth`. Apply [postgres/logs-schema.sql](postgres/logs-schema.sql) to the Rustrak database as its administrator.
 2. Build the analytics image with `deploy/build-postgres-image.sh`. Set its `DATABASE_URL` to the Rustrak database using the Game Growth login. Keep `RUSTRAK_INTERNAL_URL` pointed at Rustrak. Set `RUSTRAK_DEPLOY_HOST` to your Rustrak hostname for the analytics routes in the [deployment compose file](deploy/rustrak.postgres.compose.yaml).
-3. Upload `dist/game-growth-0.4.15.rtp` under **Settings → Plugins**. Enable it for the game projects and grant access to **Game analytics**, **Game finance**, or **Live controls** as appropriate.
+3. Upload `dist/game-growth-0.4.16.rtp` under **Settings → Plugins**. Enable it for the game projects and grant access to **Game analytics**, **Game finance**, or **Live controls** as appropriate.
 
 To build the dashboard and authentication package, use official Node.js with TypeScript type stripping and built-in SQLite support for the build tool, plus Rust 1.98 or later. Run `rustup target add wasm32-wasip2`, `npm ci`, `npm run build`, and `npm run check`. The native service builds separately with `cargo build --manifest-path postgres/Cargo.toml --release --locked`.
 

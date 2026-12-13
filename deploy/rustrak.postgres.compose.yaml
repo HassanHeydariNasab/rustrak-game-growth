@@ -19,7 +19,7 @@ services:
       retries: 20
 
   rustrak:
-    image: rustrak/rustrak-server:v0.37.0-postgres
+    image: rustrak/rustrak-server:v0.39.0-postgres
     restart: unless-stopped
     environment:
       PUBLIC_URL: ${PUBLIC_URL:?Set the HTTPS URL for Rustrak}
@@ -47,7 +47,7 @@ services:
       postgres:
         condition: service_healthy
       rustrak:
-        condition: service_started
+        condition: service_healthy
     labels:
       traefik.enable: "true"
       traefik.docker.network: dokploy-network
