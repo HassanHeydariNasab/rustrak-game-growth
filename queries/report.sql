@@ -28,24 +28,22 @@ new_players AS MATERIALIZED (
     AND (s.platform IS NULL OR a.platform = s.platform)
     AND (s.source IS NULL OR (a.source = s.source AND a.campaign = s.campaign))
 ),
+active_by_day AS MATERIALIZED (
+  SELECT platform, player_id, occurred_at / 86400 * 86400 AS day, count(*) AS sessions
+  FROM events WHERE kind = 'session_start' GROUP BY platform, player_id, day
+),
 retained AS MATERIALIZED (
   SELECT n.day, n.source, n.campaign,
-    CASE WHEN n.day + 86400 < s.today AND n.day + 86400 < s.end_at THEN EXISTS (
-      SELECT 1 FROM gameplay g WHERE g.project_id = n.project_id
-        AND g.platform = n.platform AND g.player_id = n.player_id AND g.kind = 'session_start'
-        AND g.occurred_at >= n.day + 86400 AND g.occurred_at < n.day + 172800
-    ) END AS d1,
-    CASE WHEN n.day + 604800 < s.today AND n.day + 604800 < s.end_at THEN EXISTS (
-      SELECT 1 FROM gameplay g WHERE g.project_id = n.project_id
-        AND g.platform = n.platform AND g.player_id = n.player_id AND g.kind = 'session_start'
-        AND g.occurred_at >= n.day + 604800 AND g.occurred_at < n.day + 691200
-    ) END AS d7,
-    CASE WHEN n.day + 2592000 < s.today AND n.day + 2592000 < s.end_at THEN EXISTS (
-      SELECT 1 FROM gameplay g WHERE g.project_id = n.project_id
-        AND g.platform = n.platform AND g.player_id = n.player_id AND g.kind = 'session_start'
-        AND g.occurred_at >= n.day + 2592000 AND g.occurred_at < n.day + 2678400
-    ) END AS d30
+    CASE WHEN n.day + 86400 < s.today AND n.day + 86400 < s.end_at
+      THEN d1.day IS NOT NULL END AS d1,
+    CASE WHEN n.day + 604800 < s.today AND n.day + 604800 < s.end_at
+      THEN d7.day IS NOT NULL END AS d7,
+    CASE WHEN n.day + 2592000 < s.today AND n.day + 2592000 < s.end_at
+      THEN d30.day IS NOT NULL END AS d30
   FROM new_players n CROSS JOIN scope s
+  LEFT JOIN active_by_day d1 ON d1.platform = n.platform AND d1.player_id = n.player_id AND d1.day = n.day + 86400
+  LEFT JOIN active_by_day d7 ON d7.platform = n.platform AND d7.player_id = n.player_id AND d7.day = n.day + 604800
+  LEFT JOIN active_by_day d30 ON d30.platform = n.platform AND d30.player_id = n.player_id AND d30.day = n.day + 2592000
 ),
 cohorts AS (
   SELECT day, count(*) AS players, sum(d1::integer) AS returned_d1, count(d1) AS eligible_d1,
@@ -75,10 +73,6 @@ campaign_money AS (
 ),
 campaign_keys AS (
   SELECT source, campaign FROM campaign_players UNION SELECT source, campaign FROM campaign_money
-),
-active_by_day AS (
-  SELECT platform, player_id, occurred_at / 86400 * 86400 AS day, count(*) AS sessions
-  FROM events WHERE kind = 'session_start' GROUP BY platform, player_id, day
 ),
 daily AS (
   SELECT day, count(*) AS active, sum(sessions) AS sessions
