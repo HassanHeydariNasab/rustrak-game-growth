@@ -14,7 +14,6 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("base_url")
 parser.add_argument("server_env", type=Path)
 parser.add_argument("--browser-state", type=Path)
-parser.add_argument("--analytics-url", help="Use the PostgreSQL analytics service for plugin data routes")
 args = parser.parse_args()
 origin = args.base_url.rstrip("/")
 prefix = uuid.uuid4().hex[:8]
@@ -32,8 +31,7 @@ def request(method, path, expected, data=None, *, actor=True, headers=None):
     defaults = {"Origin": origin}
     if payload is not None:
         defaults["Content-Type"] = "application/octet-stream" if isinstance(data, bytes) else "application/json"
-    target = args.analytics_url.rstrip("/") if args.analytics_url and path.startswith("/api/projects/") and "/plugins/game-growth/" in path else origin
-    req = urllib.request.Request(target + path, method=method, data=payload, headers=defaults | (headers or {}))
+    req = urllib.request.Request(origin + path, method=method, data=payload, headers=defaults | (headers or {}))
     try:
         response = (signed_in if actor else anonymous).open(req, timeout=12)
     except urllib.error.HTTPError as error:

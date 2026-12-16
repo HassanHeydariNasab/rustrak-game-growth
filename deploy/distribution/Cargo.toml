@@ -1,0 +1,15 @@
+[package]
+name = "rustrak-game-growth"
+version = "0.39.1"
+edition = "2024"
+publish = false
+
+[dependencies]
+game-growth-backend = { path = "../../postgres" }
+mimalloc = "0.1.52"
+rustrak = { path = "../rustrak", default-features = false, features = ["postgres"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 16
+strip = true

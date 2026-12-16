@@ -66,7 +66,7 @@ pub(crate) fn fields(ctx: &Ctx) -> Result<Json<Vec<Field>>> {
     ))
 }
 
-fn execute(ctx: &Ctx, query: &str) -> Result<Json<Value>> {
+pub(crate) fn execute(ctx: &Ctx, query: &str) -> Result<Json<Value>> {
     ctx.widget_sql(&format!("{SOURCES}\n{query}")).map(Json)
 }
 
@@ -95,7 +95,7 @@ fn source_offset(sql: &str, location: Location) -> Result<usize> {
         .ok_or_else(|| Error::BadRequest("Could not locate the SQL statement".into()))
 }
 
-fn validate_sql(sql: &str) -> Result<String> {
+pub(crate) fn validate_sql(sql: &str) -> Result<String> {
     if sql.len() > MAX_SQL {
         return Err(Error::BadRequest(
             "SQL must be 12,000 bytes or fewer".into(),

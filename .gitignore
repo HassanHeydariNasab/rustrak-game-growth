@@ -1,6 +1,7 @@
 # Generated Rust, JavaScript, and Rustrak plugin files
 /target/
 /postgres/target/
+/mcp/target/
 /dist/
 /node_modules/
 /.rustrak/

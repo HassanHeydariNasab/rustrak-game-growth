@@ -1,16 +1,14 @@
 # Game Growth for Rustrak
 
-Game Growth is a project-scoped analytics plugin for Rustrak 0.37.0 and later. It connects campaign acquisition to exact-day retention, a first-match funnel, progression outcomes, device/build breakdowns, and revenue. The dashboard includes a campaign link builder, campaign drill-down, CSV export, and manual campaign spend entry. The Widgets tab adds customizable player reports. Rustrak project Logs includes structured gameplay events. Live controls add remote configuration, staged rollouts, and A/B tests.
+Game Growth is a project-scoped analytics plugin for the PostgreSQL build of Rustrak v0.39.1 with the patches in this repository. It connects campaign acquisition to exact-day retention, a first-match funnel, progression outcomes, device/build breakdowns, and revenue. The dashboard includes a campaign link builder, campaign drill-down, CSV export, and manual campaign spend entry. The Widgets tab adds customizable player reports. Rustrak’s MCP server exposes a read-only Game Growth SQL tool. Rustrak project Logs includes structured gameplay events. Live controls add remote configuration, staged rollouts, and A/B tests.
 
 ## Deploy with PostgreSQL
 
-Game Growth reports read gameplay directly from the Rustrak PostgreSQL database. The analytics service uses the dedicated `game_growth` schema for attribution, finance, remote configuration, and experiments.
+Game Growth runs in the Rustrak server process. Rustrak handles the plugin’s API routes and calls its PostgreSQL backend with a dedicated `game_growth` login against the same database as Rustrak.
 
-1. Initialize the Rustrak database and create a dedicated database login named `game_growth`. Apply [postgres/logs-schema.sql](postgres/logs-schema.sql) to the Rustrak database as its administrator.
-2. Build the analytics image with `deploy/build-postgres-image.sh`. Set its `DATABASE_URL` to the Rustrak database using the Game Growth login. Keep `RUSTRAK_INTERNAL_URL` pointed at Rustrak. Set `RUSTRAK_DEPLOY_HOST` to your Rustrak hostname for the analytics routes in the [deployment compose file](deploy/rustrak.postgres.compose.yaml).
-3. Upload `dist/game-growth-0.4.17.rtp` under **Settings → Plugins**. Enable it for the game projects and grant access to **Game analytics**, **Game finance**, or **Live controls** as appropriate.
-
-To build the dashboard and authentication package, use official Node.js with TypeScript type stripping and built-in SQLite support for the build tool, plus Rust 1.98 or later. Run `rustup target add wasm32-wasip2`, `npm ci`, `npm run build`, and `npm run check`. The native service builds separately with `cargo build --manifest-path postgres/Cargo.toml --release --locked`.
+1. Build the custom Rustrak image with `deploy/build-rustrak-image.sh` using Node.js 24, pnpm and Docker. Deploy it with the [PostgreSQL Compose stack](deploy/rustrak.postgres.compose.yaml), keeping your existing Rustrak domain and PostgreSQL volumes.
+2. For a fresh Game Growth schema, create the `game_growth` login and apply [postgres/logs-schema.sql](postgres/logs-schema.sql) as the database administrator. To let installation initialize a fresh schema, set `GAME_GROWTH_SCHEMA_ADMIN_URL` to administrator credentials for the same database. For an existing installation, the current schema includes `game_growth.session_receipts` and the `installer` column on `game_growth.widget_events`.
+3. Build the package with `rustup target add wasm32-wasip2`, `npm ci`, and `npm run build` using Rust 1.98 or later. Upload `dist/game-growth-0.5.0.rtp` under **Settings → Plugins**, approve the new backend and tool registration, enable it for the game projects and grant **Game analytics**, **Game finance** and **Live controls** as appropriate. Run `npm run check` to type-check the dashboard.
 
 ## SQL widgets
 
@@ -24,6 +22,12 @@ Open **Game Growth → Widgets → Build widget**. Choose a preset or enter one 
 - Timestamp labels show only the time for today and omit the month or year when it is already implied. Tables and charts display readable column labels such as `Active Players` for `active_players`. Tables support sorting and pagination. Single numbers require one row and one numeric column.
 
 Presets include landing views, Android download clicks, landing activity, campaigns and devices, active and returning players, sessions, playtime, and match attempts. Each preset opens with its SQL and display settings ready to edit. A download click records intent to download.
+
+## AI via MCP
+
+Enable **Settings → AI assistants (MCP)** and connect an OAuth-capable client to `https://<rustrak-dashboard>/mcp`. The shared tool list includes `plugin_game-growth__query` when the signed-in user has **Game analytics → Read** on an active project. Pass a numeric `project_id` and a read-only `sql` query over `events` or `gameplay`. The tool runs the same project-scoped SQL handler as dashboard widgets.
+
+[The reusable Rustrak patch](deploy/rustrak-plugin-tools.patch) adds tool registration to the Rust plugin SDK and host. An ordinary WASM plugin can publish an authenticated JSON POST route as a tool. Custom distributions can call `rustrak::server::run` with a setup function that registers any number of operator-supplied native backends by plugin ID. [This distribution’s entry point](deploy/distribution/src/main.rs) uses that API to register the Game Growth backend.
 
 ## Rustrak Logs
 

@@ -19,11 +19,15 @@ services:
       retries: 20
 
   rustrak:
-    image: rustrak/rustrak-server:v0.39.0-postgres
+    image: ${RUSTRAK_SERVER_IMAGE:-rustrak-game-growth:0.39.1}
+    pull_policy: never
     restart: unless-stopped
     environment:
       PUBLIC_URL: ${PUBLIC_URL:?Set the HTTPS URL for Rustrak}
       DATABASE_URL: postgres://rustrak_core:${RUSTRAK_DB_PASSWORD:?Set the Rustrak database password}@postgres:5432/rustrak_core
+      DASHBOARD_URL: ${DASHBOARD_URL:-}
+      GAME_GROWTH_DATABASE_URL: postgres://game_growth:${GAME_GROWTH_DB_PASSWORD:?Set the Game Growth database password}@postgres:5432/rustrak_core
+      GAME_GROWTH_SCHEMA_ADMIN_URL: ${GAME_GROWTH_SCHEMA_ADMIN_URL:-}
       SESSION_SECRET_KEY: ${SESSION_SECRET_KEY:?Set a persistent session secret}
       CREATE_SUPERUSER: ${CREATE_SUPERUSER:-}
       SSL_PROXY: "true"
@@ -35,33 +39,6 @@ services:
       postgres:
         condition: service_healthy
 
-  game-growth:
-    image: game-growth-postgres:0.4.17
-    pull_policy: never
-    restart: unless-stopped
-    environment:
-      DATABASE_URL: postgres://game_growth:${GAME_GROWTH_DB_PASSWORD:?Set the Game Growth database password}@postgres:5432/rustrak_core
-      RUSTRAK_INTERNAL_URL: http://rustrak:8080
-    expose: ["8081"]
-    depends_on:
-      postgres:
-        condition: service_healthy
-      rustrak:
-        condition: service_healthy
-    labels:
-      traefik.enable: "true"
-      traefik.docker.network: dokploy-network
-      traefik.http.routers.rustrak-game-growth.entrypoints: websecure
-      traefik.http.routers.rustrak-game-growth.priority: "100"
-      traefik.http.routers.rustrak-game-growth.tls: "true"
-      traefik.http.routers.rustrak-game-growth.rule: 'Host(`${RUSTRAK_DEPLOY_HOST:?Set the Rustrak hostname}`) && PathRegexp(`^/api/projects/[0-9]+/plugins/game-growth/(report|controls|widgets/(fields|sql)|finance|sessions/receipts|config/(evaluate|preview|publish)|experiments/(create|state|expose(/ack)?))$$`)'
-      traefik.http.services.rustrak-game-growth.loadbalancer.server.port: "8081"
-    networks: [default, dokploy-network]
-
 volumes:
   postgres_data:
   rustrak_pg_core_data:
-
-networks:
-  dokploy-network:
-    external: true

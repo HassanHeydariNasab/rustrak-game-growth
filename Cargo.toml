@@ -2,7 +2,7 @@
 # .rustrak/lib.rs, is written by rustrak-plugin from those folders.
 [package]
 name = "game-growth"
-version = "0.4.17"
+version = "0.5.0"
 edition = "2024"
 publish = false
 

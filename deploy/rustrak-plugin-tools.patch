@@ -1,0 +1,1350 @@
+diff --git a/apps/docs/content/plugins/database.mdx b/apps/docs/content/plugins/database.mdx
+index 274058e..56e30f4 100644
+--- a/apps/docs/content/plugins/database.mdx
++++ b/apps/docs/content/plugins/database.mdx
+@@ -113,3 +113,21 @@ A query also shares the request's 2 seconds. One still running when time is up i
+ A table with a `created_at` column is history. Rustrak's retention clears its old rows. The column holds unix seconds (`unixepoch()`) or ISO 8601 text.
+ 
+ The admin chooses how long each plugin keeps its history, in **Storage → Configure retention**. The plugin does not choose. Until a window is set, nothing is cleared. Tables without `created_at` are never touched, so keep settings, aggregates and anything that must last in tables without that column.
++
++## Operator-compiled backends
++
++A custom server binary can depend on the Rustrak library and pass a setup
++function to `rustrak::server::run`. The setup function receives the default
++`PluginHost` and can call `with_native_backend` for each plugin ID it supports.
++The default Rustrak binary uses the same entry point with an identity setup
++function. A package that declares `rustrak_plugin::native_backend!()` uses the
++registered routes and backend setup. Rustrak checks activation and route
++permissions before invoking the backend from HTTP or MCP. The backend's
++setup runs on the blocking pool during installation and boot. It can validate
++or provision its schema. The package's own WASM continues to run sandboxed,
++including when the server has other native backends registered.
++
++This is a host build option for code trusted by the operator. The package
++cannot supply native code or database credentials. The operator configures
++access for the compiled backend, including its database role and any grants
++it needs.
+diff --git a/apps/docs/content/plugins/server.mdx b/apps/docs/content/plugins/server.mdx
+index b74a830..ceebeec 100644
+--- a/apps/docs/content/plugins/server.mdx
++++ b/apps/docs/content/plugins/server.mdx
+@@ -125,3 +125,24 @@ What the plugin writes as an internal error goes to Rustrak's log under the targ
+ [my-plugin] the plugin's storage is full
+ ```
+ 
++
++## MCP tools
++
++A plugin can expose an authenticated JSON POST route as a tool on Rustrak's
++`/mcp` endpoint. Use the usual Rustrak MCP sign-in. Declare the route's plugin
++permission and register a tool with a JSON object schema:
++
++```rust
++rustrak_plugin::mcp_tool!(r#"{"name":"query","description":"Query this project's reports","route":"/query","input_schema":{"type":"object","properties":{"filter":{"type":"string"}},"required":["filter"],"additionalProperties":false},"read_only":true}"#);
++```
++
++For a plugin called `reports`, the tool is named `plugin_reports__query`.
++Project routes automatically get a required numeric `project_id` argument.
++The host takes that argument out of the JSON body and uses it as the route
++project. The remaining arguments are the route body. Instance routes use the
++body as supplied. The host checks the caller's project access, the plugin's
++activation, and the route's permission for each call. The same permission
++filters discovery. The route can return its normal JSON response.
++
++`read_only` is a hint for clients. Pick route permissions to match what the
++tool does. Rustrak asks owners to approve newly exposed tools on an upgrade.
+diff --git a/apps/server/src/app.rs b/apps/server/src/app.rs
+index c1b6575..5f15c76 100644
+--- a/apps/server/src/app.rs
++++ b/apps/server/src/app.rs
+@@ -76,6 +76,15 @@ impl AppState {
+     /// is discovered afterwards, in [`AppState::spawn_oidc_discovery`], so a
+     /// provider that is unreachable at boot cannot stop error ingest.
+     pub async fn build(config: Config, pool: DbPool) -> std::io::Result<Self> {
++        Self::build_with_plugins(config, pool, Ok).await
++    }
++
++    /// Builds server state with an operator-configured plugin host.
++    pub async fn build_with_plugins(
++        config: Config,
++        pool: DbPool,
++        configure_plugins: impl FnOnce(PluginHost) -> std::io::Result<PluginHost>,
++    ) -> std::io::Result<Self> {
+         crate::ingest::prepare_ingest_dir(&config.ingest_dir)
+             .await
+             .map_err(|e| std::io::Error::other(format!("Ingest directory error: {e}")))?;
+@@ -175,11 +184,11 @@ impl AppState {
+             Counters::global(),
+         );
+ 
+-        let plugins = web::Data::new(
++        let plugins = web::Data::new(configure_plugins(
+             PluginHost::new(config.plugins_dir.clone(), config.base_url())
+                 .with_events(plugin_events)
+                 .with_integrations(config.smtp.clone(), config.dashboard_url()),
+-        );
++        )?);
+         let cleanup_job = web::Data::new(CleanupJob::new(plugins.clone().into_inner()));
+         let registry = crate::plugins::registry::Registry::new(
+             config.plugin_registry.clone(),
+diff --git a/apps/server/src/lib.rs b/apps/server/src/lib.rs
+index 6556a8e..3e16e54 100644
+--- a/apps/server/src/lib.rs
++++ b/apps/server/src/lib.rs
+@@ -1,6 +1,6 @@
+ //! Rustrak Server Library
+ //!
+-//! This module exposes the server components for testing purposes.
++//! Server components and the entry point for custom server distributions.
+ 
+ /// Crash-test hook. In a test build (`test-seams`), aborts the process when
+ /// `RUSTRAK_FAILPOINT` names this point, on its `RUSTRAK_FAILPOINT_HIT`th pass
+@@ -51,6 +51,7 @@ pub mod protocol;
+ pub mod routes;
+ pub mod scheduler;
+ pub(crate) mod search;
++pub mod server;
+ pub mod services;
+ pub mod telemetry;
+ pub mod workers;
+diff --git a/apps/server/src/main.rs b/apps/server/src/main.rs
+index ea7c1ea..d68c8eb 100644
+--- a/apps/server/src/main.rs
++++ b/apps/server/src/main.rs
+@@ -1,292 +1,6 @@
+-use actix_web::HttpServer;
+-
+-use rustrak::app::{AppState, app};
+-use rustrak::bootstrap::{self, file::BootstrapFile};
+-use rustrak::config;
+-use rustrak::db;
+-use rustrak::services::AuthTokenService;
+-use rustrak::telemetry::TelemetryStatus;
+-
+ #[global_allocator]
+ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+ 
+ fn main() -> std::io::Result<()> {
+-    dotenvy::dotenv().ok();
+-    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+-        let healthy = rustrak::healthcheck::healthy(&rustrak::healthcheck::local_addrs());
+-        std::process::exit(if healthy { 0 } else { 1 });
+-    }
+-    rustrak::allocator::tune();
+-
+-    let log_timezone = config::log_timezone();
+-    let tz = log_timezone.clone().ok().flatten();
+-    env_logger::Builder::from_env(env_logger::Env::new().default_filter_or("info"))
+-        .format(move |buf, record| {
+-            use std::io::Write;
+-            let level_style = buf.default_level_style(record.level());
+-            writeln!(
+-                buf,
+-                "[{} {level_style}{}{level_style:#} {}] {}",
+-                rustrak::logging::format_log_timestamp(chrono::Utc::now(), tz),
+-                record.level(),
+-                record.target(),
+-                record.args()
+-            )
+-        })
+-        .init();
+-    if let Err(name) = log_timezone {
+-        log::warn!(
+-            "RUSTRAK_LOG_TIMEZONE=\"{name}\" is not a recognized IANA timezone name; falling back to UTC"
+-        );
+-    }
+-
+-    let config = config::Config::from_env().map_err(|e| {
+-        log::error!("Configuration error: {}", e);
+-        std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string())
+-    })?;
+-    let bootstrap_file = load_bootstrap_file(&config)?;
+-
+-    // Capped so Tokio does not start a thread whenever none is idle, each
+-    // holding an allocator heap. Room for the live digest's and recovery's
+-    // preps, plus file removal and symbolication.
+-    let blocking = 2 * config.digest_prep_workers + 4;
+-    actix_web::rt::System::with_tokio_rt(move || {
+-        tokio::runtime::Builder::new_current_thread()
+-            .enable_all()
+-            .max_blocking_threads(blocking)
+-            .build()
+-            .expect("cannot start the main runtime")
+-    })
+-    .block_on(serve(config, bootstrap_file))
+-}
+-
+-async fn serve(
+-    config: config::Config,
+-    bootstrap_file: Option<BootstrapFile>,
+-) -> std::io::Result<()> {
+-    log::info!("Starting Rustrak server on {}:{}", config.host, config.port);
+-    rustrak::services::notification::allow_private_destinations(
+-        config.alerts_allow_private_networks,
+-    );
+-    if !config.auth_trusted_networks.is_empty() {
+-        log::warn!(
+-            "RUSTRAK_AUTH_TRUSTED_NETWORKS is set: requests from {} act as the owner without signing in. \
+-             Only for deployments whose access is controlled outside Rustrak",
+-            config
+-                .auth_trusted_networks
+-                .iter()
+-                .map(ToString::to_string)
+-                .collect::<Vec<_>>()
+-                .join(", ")
+-        );
+-    }
+-    if !config.security.session_secret_set {
+-        log::warn!(
+-            "SESSION_SECRET_KEY not set, using random key (sessions won't persist across restarts)"
+-        );
+-    }
+-
+-    let db_pool = db::create_pool(&config.database).await.map_err(|e| {
+-        log::error!("Database pool error: {}", e);
+-        std::io::Error::other(e.to_string())
+-    })?;
+-    db::run_migrations(&db_pool).await.map_err(|e| {
+-        log::error!("Migration error: {}", e);
+-        std::io::Error::other(e.to_string())
+-    })?;
+-
+-    // A SQLite file from before incremental mode never shrinks; say so once.
+-    // On Postgres compacting is a tool on offer, not a state to warn about.
+-    #[cfg(feature = "sqlite")]
+-    match rustrak::db::maintenance::compaction(&db_pool).await {
+-        Ok(compaction) if compaction.needed => log::warn!(
+-            "This SQLite database was created by an earlier version of Rustrak and \
+-             never gives deleted data's space back to the disk ({} MiB could be freed \
+-             now). Compact it once from Settings > Storage; databases created by this \
+-             version never need it. https://rustrak.dev/configuration/database",
+-            compaction.reclaimable_bytes.unwrap_or(0) / (1024 * 1024)
+-        ),
+-        Ok(_) => {}
+-        Err(e) => log::warn!("Could not read the database's compaction state: {e}"),
+-    }
+-
+-    // Anonymous telemetry. Counted always (the preview endpoint shows the
+-    // operator what would leave), sent only when every switch agrees.
+-    rustrak::telemetry::install_panic_hook(rustrak::telemetry::Counters::global());
+-
+-    // A one-off migration of tokens stored before they were hashed.
+-    match AuthTokenService::hash_plaintext_tokens(&db_pool).await {
+-        Ok(0) => {}
+-        Ok(n) => log::info!("Hashed {n} API token(s) stored before tokens were hashed"),
+-        Err(e) => log::error!("Failed to hash stored API tokens: {e}"),
+-    }
+-    // Before anything else creates a project or a token, so the file's ids
+-    // and names are the ones it gets.
+-    if let Some(file) = &bootstrap_file {
+-        bootstrap::apply(&db_pool, file).await.map_err(|e| {
+-            log::error!("rustrak.toml: {e}");
+-            std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string())
+-        })?;
+-    }
+-    if let Some(value) = &config.bootstrap_token
+-        && let Err(e) = bootstrap::bootstrap_token(&db_pool, value.expose()).await
+-    {
+-        log::error!("Failed to create the bootstrap token: {e}");
+-    }
+-    if let Err(e) = bootstrap::create_superuser_if_needed(
+-        &db_pool,
+-        config.create_superuser.as_ref().map(config::Secret::expose),
+-    )
+-    .await
+-    {
+-        log::error!("Failed to create superuser: {}", e);
+-    }
+-
+-    let host = config.host.clone();
+-    let port = config.port;
+-    let metrics_enabled = config.metrics_enabled;
+-    let dashboard_dir = config.dashboard.dir.clone();
+-    let dashboard_enabled = config.dashboard.enabled;
+-
+-    let state = AppState::build(config, db_pool.clone())
+-        .await
+-        .map_err(|e| {
+-            log::error!("{e}");
+-            e
+-        })?;
+-
+-    match &state.dashboard {
+-        Some(found) => log::info!("Serving the dashboard from {}", found.root().display()),
+-        None if !dashboard_enabled => {
+-            log::info!("Dashboard switched off by RUSTRAK_DASHBOARD — serving the API only")
+-        }
+-        None => log::info!("No dashboard build at {dashboard_dir} — serving the API only"),
+-    }
+-    match **state.telemetry_status {
+-        TelemetryStatus::Enabled { .. } => {
+-            let instance = rustrak::telemetry::instance_id(&db_pool)
+-                .await
+-                .unwrap_or_else(|_| "unknown".to_string());
+-            log::info!(
+-                "Anonymous telemetry is on (instance {instance}). RUSTRAK_TELEMETRY=off disables it. \
+-                 https://rustrak.dev/configuration/telemetry"
+-            );
+-        }
+-        TelemetryStatus::Disabled(why) => log::info!("Telemetry is off: {why}."),
+-    }
+-    if metrics_enabled {
+-        log::info!("Prometheus metrics enabled at /metrics");
+-    }
+-
+-    // A plugin that fails to load is logged and skipped; only the database
+-    // being unreachable stops the boot here.
+-    state
+-        .plugins
+-        .boot(&db_pool)
+-        .await
+-        .map_err(|e| std::io::Error::other(format!("Loading plugins: {e}")))?;
+-
+-    state.spawn_workers();
+-
+-    // On SIGTERM or SIGINT the digests drain first, while the HTTP workers
+-    // they run on are still alive; only then does Actix stop, finishing
+-    // in-flight requests, and `server.await` return. The rest of the
+-    // shutdown runs here, on main, so the runtime cannot exit before it
+-    // commits.
+-    let server = HttpServer::new({
+-        let state = state.clone();
+-        move || app(&state)
+-    })
+-    .shutdown_signal({
+-        let state = state.clone();
+-        async move {
+-            stop_signal().await;
+-            log::info!("Shutting down: draining in-flight digests (signal again to stop now)");
+-            // With a shutdown future Actix installs no signal handlers, so a
+-            // second signal is handled here. What is not digested stays in
+-            // the spool for the next start.
+-            tokio::spawn({
+-                let state = state.clone();
+-                async move {
+-                    let code = stop_signal().await;
+-                    log::warn!(
+-                        "Second stop signal: exiting now; undigested events stay in the spool"
+-                    );
+-                    let flush = state.flush_sessions();
+-                    let _ = tokio::time::timeout(std::time::Duration::from_secs(1), flush).await;
+-                    std::process::exit(code);
+-                }
+-            });
+-            // 5 s, so the drain, Actix's stop and the final checkpoint fit in
+-            // Docker's default 10 s stop grace when the digests are healthy.
+-            state.drain(std::time::Duration::from_secs(5)).await;
+-        }
+-    })
+-    // Spool writes and large decodes: without a cap a slow fsync makes each
+-    // waiting write start a thread (and an allocator heap), and they all
+-    // wait on the same disk anyway.
+-    .worker_max_blocking_threads(4)
+-    .bind((host.as_str(), port))?
+-    .shutdown_timeout(30)
+-    .run();
+-
+-    let result = server.await;
+-    state.shutdown().await;
+-    result
+-}
+-
+-/// SIGTERM (what an orchestrator sends) or SIGINT (Ctrl-C), whichever comes
+-/// first. The first stops the server gracefully, a second at once. Returns
+-/// the conventional exit code for it: 128 + the signal number.
+-async fn stop_signal() -> i32 {
+-    const SIGINT_EXIT: i32 = 130;
+-    #[cfg(unix)]
+-    {
+-        use tokio::signal::unix::{SignalKind, signal};
+-        match signal(SignalKind::terminate()) {
+-            Ok(mut term) => {
+-                tokio::select! {
+-                    _ = term.recv() => 143,
+-                    _ = tokio::signal::ctrl_c() => SIGINT_EXIT,
+-                }
+-            }
+-            Err(e) => {
+-                log::warn!("Cannot listen for SIGTERM ({e}); only Ctrl-C stops the server");
+-                let _ = tokio::signal::ctrl_c().await;
+-                SIGINT_EXIT
+-            }
+-        }
+-    }
+-    #[cfg(not(unix))]
+-    {
+-        let _ = tokio::signal::ctrl_c().await;
+-        SIGINT_EXIT
+-    }
+-}
+-
+-/// Reads `rustrak.toml` when `RUSTRAK_CONFIG` names one, before the database
+-/// is opened: a mistake in it stops the server before anything is written.
+-fn load_bootstrap_file(config: &config::Config) -> std::io::Result<Option<BootstrapFile>> {
+-    let Some(path) = &config.config_file else {
+-        return Ok(None);
+-    };
+-    let refuse = |message: String| {
+-        log::error!("{message}");
+-        std::io::Error::new(std::io::ErrorKind::InvalidInput, message)
+-    };
+-    let file = BootstrapFile::load(path).map_err(|e| refuse(e.to_string()))?;
+-    // Two first owners, and nothing says which one was meant.
+-    if file.superuser.is_some()
+-        && config
+-            .create_superuser
+-            .as_ref()
+-            .is_some_and(|s| !s.expose().is_empty())
+-    {
+-        return Err(refuse(format!(
+-            "{}: [bootstrap.superuser] and CREATE_SUPERUSER are both set; keep one",
+-            path.display()
+-        )));
+-    }
+-    log::info!("Read {}", path.display());
+-    Ok(Some(file))
++    rustrak::server::run(Ok)
+ }
+diff --git a/apps/server/src/mcp/mod.rs b/apps/server/src/mcp/mod.rs
+index 34e4f5e..a62575e 100644
+--- a/apps/server/src/mcp/mod.rs
++++ b/apps/server/src/mcp/mod.rs
+@@ -36,6 +36,7 @@ mod issues;
+ mod logs;
+ mod metrics;
+ mod monitors;
++mod plugin_tools;
+ mod projects;
+ mod schedules;
+ mod sessions;
+@@ -100,6 +101,11 @@ impl ServerHandler for RustrakMcp {
+         mut request: rmcp::model::CallToolRequestParams,
+         context: rmcp::service::RequestContext<rmcp::RoleServer>,
+     ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
++        if let Some((plugin, _, route)) = self.plugin_tool(&request.name) {
++            return Ok(rmcp::model::CallToolResponse::Complete(
++                reply(self.call_plugin_tool(plugin, route, request.arguments)).await,
++            ));
++        }
+         if let Some(arguments) = request.arguments.as_mut() {
+             arguments.retain(|_, value| !value.is_null());
+         }
+@@ -107,6 +113,26 @@ impl ServerHandler for RustrakMcp {
+         TOOLS.clone().call(context).await
+     }
+ 
++    async fn list_tools(
++        &self,
++        _request: Option<rmcp::model::PaginatedRequestParams>,
++        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
++    ) -> Result<rmcp::model::ListToolsResult, rmcp::ErrorData> {
++        let mut tools = TOOLS.list_all();
++        tools.extend(self.available_plugin_tools().await.map_err(|error| {
++            log::error!("MCP plugin discovery failed: {error}");
++            rmcp::ErrorData::internal_error(INTERNAL_ERROR_MESSAGE, None)
++        })?);
++        Ok(rmcp::model::ListToolsResult::with_all_items(tools))
++    }
++
++    fn get_tool(&self, name: &str) -> Option<rmcp::model::Tool> {
++        TOOLS
++            .get(name)
++            .cloned()
++            .or_else(|| self.plugin_tool_definition(name))
++    }
++
+     fn get_info(&self) -> ServerConfig {
+         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+             .with_server_info(Implementation::new("rustrak", env!("CARGO_PKG_VERSION")))
+diff --git a/apps/server/src/mcp/plugin_tools.rs b/apps/server/src/mcp/plugin_tools.rs
+new file mode 100644
+index 0000000..f47f2af
+--- /dev/null
++++ b/apps/server/src/mcp/plugin_tools.rs
+@@ -0,0 +1,171 @@
++use std::sync::Arc;
++
++use actix_web::HttpResponse;
++use rmcp::model::{JsonObject, Tool, ToolAnnotations};
++use serde_json::json;
++
++use super::RustrakMcp;
++use crate::error::{AppError, AppResult};
++use crate::models::rbac::{Action, Resource, Scope};
++use crate::plugins::host::{Installed, PluginHost};
++use crate::plugins::manifest::{McpTool, Method, Route};
++use crate::plugins::runtime::Request;
++use crate::routes::plugins::{BUDGET, MAX_BODY, check_requires, respond};
++
++const PREFIX: &str = "plugin_";
++
++fn name(plugin: &Installed, tool: &McpTool) -> String {
++    format!("{PREFIX}{}__{}", plugin.manifest.plugin.id, tool.name)
++}
++
++fn definition(plugin: &Installed, tool: &McpTool, route: &Route) -> Option<Tool> {
++    let mut schema = tool.schema().ok()?;
++    if route.scope == Scope::Project {
++        schema
++            .entry("properties".to_owned())
++            .or_insert_with(|| json!({}))
++            .as_object_mut()?
++            .insert(
++                "project_id".to_owned(),
++                json!({"type":"integer","minimum":1,"maximum":i32::MAX}),
++            );
++        schema
++            .entry("required".to_owned())
++            .or_insert_with(|| json!([]))
++            .as_array_mut()?
++            .push(json!("project_id"));
++    }
++    Some(
++        Tool::new(name(plugin, tool), tool.description.clone(), schema)
++            .with_annotations(ToolAnnotations::new().read_only(tool.read_only)),
++    )
++}
++
++fn route(plugin: &Installed, tool: &McpTool) -> Option<Route> {
++    plugin
++        .manifest
++        .routes
++        .iter()
++        .find(|r| r.method == Method::Post && r.path == tool.route)
++        .cloned()
++}
++
++impl RustrakMcp {
++    pub(super) fn plugin_tool(&self, name: &str) -> Option<(Arc<Installed>, McpTool, Route)> {
++        let (id, name) = name.strip_prefix(PREFIX)?.split_once("__")?;
++        let plugin = self.plugins.get(id)?;
++        let tool = plugin
++            .manifest
++            .mcp_tools
++            .iter()
++            .find(|tool| tool.name == name)?
++            .clone();
++        let route = route(&plugin, &tool)?;
++        Some((plugin, tool, route))
++    }
++
++    pub(super) fn plugin_tool_definition(&self, name: &str) -> Option<Tool> {
++        let (plugin, tool, route) = self.plugin_tool(name)?;
++        definition(&plugin, &tool, &route)
++    }
++
++    pub(super) async fn available_plugin_tools(&self) -> AppResult<Vec<Tool>> {
++        let mut tools = Vec::new();
++        let mut ids: Vec<_> = self.plugins.installed_versions().into_keys().collect();
++        ids.sort_unstable();
++        for id in ids {
++            let Some(plugin) = self.plugins.get(&id) else {
++                continue;
++            };
++            let mut projects = None;
++            for tool in &plugin.manifest.mcp_tools {
++                let Some(route) = route(&plugin, tool) else {
++                    continue;
++                };
++                let allowed = match route.scope {
++                    Scope::Instance => check_requires(&self.actor, &plugin, &route, None).is_ok(),
++                    Scope::Project => {
++                        if projects.is_none() {
++                            projects = Some(sqlx::query_scalar::<_, i32>(
++                                "SELECT project.id FROM plugins p CROSS JOIN projects project \
++                                 WHERE p.id = $1 AND p.state = 'enabled' AND (p.all_projects OR EXISTS (\
++                                 SELECT 1 FROM plugin_projects pp \
++                                 WHERE pp.plugin_id = p.id AND pp.project_id = project.id))"
++                            ).bind(&id).fetch_all(self.pool.get_ref()).await?);
++                        }
++                        projects.iter().flatten().any(|id| {
++                            let id = Some(*id);
++                            self.actor
++                                .require(Resource::Project, Action::Read, id)
++                                .is_ok()
++                                && check_requires(&self.actor, &plugin, &route, id).is_ok()
++                        })
++                    }
++                };
++                if allowed && let Some(tool) = definition(&plugin, tool, &route) {
++                    tools.push(tool);
++                }
++            }
++        }
++        Ok(tools)
++    }
++
++    pub(super) async fn call_plugin_tool(
++        &self,
++        plugin: Arc<Installed>,
++        route: Route,
++        arguments: Option<JsonObject>,
++    ) -> AppResult<HttpResponse> {
++        let mut arguments = arguments.unwrap_or_default();
++        let project_id = match route.scope {
++            Scope::Instance => None,
++            Scope::Project => {
++                let id = arguments
++                    .remove("project_id")
++                    .and_then(|id| id.as_i64())
++                    .and_then(|id| i32::try_from(id).ok())
++                    .filter(|id| *id > 0)
++                    .ok_or_else(|| {
++                        AppError::Validation("project_id must be a positive project ID".into())
++                    })?;
++                self.actor
++                    .require(Resource::Project, Action::Read, Some(id))?;
++                if !PluginHost::active_in(&self.pool, &plugin.manifest.plugin.id, id).await? {
++                    return Err(AppError::NotFound(
++                        "Plugin is not active in this project".into(),
++                    ));
++                }
++                Some(id)
++            }
++        };
++        check_requires(&self.actor, &plugin, &route, project_id)?;
++        let body = serde_json::to_vec(&arguments)
++            .map_err(|error| AppError::Validation(error.to_string()))?;
++        if body.len() > MAX_BODY {
++            return Err(AppError::Validation(
++                "MCP tool arguments are too large".into(),
++            ));
++        }
++        let call = Request {
++            method: route.method.as_str().to_owned(),
++            path: route.path,
++            body,
++            query: String::new(),
++            headers: vec![("content-type".into(), "application/json".into())],
++            project_id: project_id.map(|id| id as u64),
++            client_ip: None,
++        };
++        let actor = self.actor();
++        respond(
++            self.plugins
++                .call_http(
++                    &self.pool,
++                    plugin,
++                    call,
++                    BUDGET,
++                    Some((actor.user, actor.access)),
++                )
++                .await?,
++        )
++    }
++}
+diff --git a/apps/server/src/plugins/host.rs b/apps/server/src/plugins/host.rs
+index f98ec88..df650bd 100644
+--- a/apps/server/src/plugins/host.rs
++++ b/apps/server/src/plugins/host.rs
+@@ -23,7 +23,7 @@ use tokio::sync::Semaphore;
+ use tokio::task::JoinHandle;
+ 
+ use super::events::PluginEvents;
+-use super::manifest::{Manifest, PermissionSpec, UiPage, UiWidget};
++use super::manifest::{Manifest, PermissionSpec, Route, UiPage, UiWidget};
+ use super::package::Package;
+ use super::runtime::{
+     CallError, JobSink, Loaded, NewJob, Request, Response, Runtime, SettingsSource, WitEvent,
+@@ -310,10 +310,20 @@ pub struct PluginUi {
+     pub widgets: Vec<UiWidget>,
+ }
+ 
++/// An operator-compiled backend. The host still handles package activation,
++/// routes, project access and permissions before calling it.
++#[derive(Clone)]
++pub struct NativeBackend {
++    pub routes: Vec<Route>,
++    pub prepare: Arc<dyn Fn() -> AppResult<()> + Send + Sync>,
++    pub call: Arc<dyn Fn(Request) -> Result<Response, CallError> + Send + Sync>,
++}
++
+ pub struct PluginHost {
+     /// Started with the first plugin: an instance without one never pays
+     /// for the engine or its epoch ticker.
+     runtime: OnceLock<Arc<Runtime>>,
++    native_backends: HashMap<String, NativeBackend>,
+     dir: PathBuf,
+     /// [`crate::config::Config::base_url`], handed to every plugin's pages.
+     public_url: String,
+@@ -341,6 +351,7 @@ impl PluginHost {
+     pub fn new(dir: PathBuf, public_url: String) -> Self {
+         Self {
+             runtime: OnceLock::new(),
++            native_backends: HashMap::new(),
+             dir,
+             public_url,
+             host_version: super::host_version(),
+@@ -354,6 +365,12 @@ impl PluginHost {
+         }
+     }
+ 
++    /// Binds one plugin ID to code supplied by the server operator.
++    pub fn with_native_backend(mut self, id: &str, backend: NativeBackend) -> Self {
++        self.native_backends.insert(id.to_owned(), backend);
++        self
++    }
++
+     /// Publishes to `events`, the one the digest and the services share.
+     /// What plugins' integrations need of the instance: its SMTP, and the
+     /// dashboard's address for links back to it.
+@@ -476,8 +493,17 @@ impl PluginHost {
+             let runtime = self.runtime()?;
+             let dir = self.dir.clone();
+             let host_version = self.host_version.clone();
++            let backends = self.native_backends.clone();
+             tokio::task::spawn_blocking(move || {
+-                prepare(&runtime, &dir, &host_version, &rtp, source, Some(asked))
++                prepare(
++                    &runtime,
++                    &dir,
++                    &host_version,
++                    &rtp,
++                    source,
++                    Some(asked),
++                    &backends,
++                )
+             })
+             .await
+             .map_err(|e| AppError::Internal(format!("plugin install: {e}")))??
+@@ -568,12 +594,13 @@ impl PluginHost {
+             let runtime = self.runtime()?;
+             let dir = self.dir.clone();
+             let host_version = self.host_version.clone();
++            let backends = self.native_backends.clone();
+             let path = package_path(&dir, &id, &version);
+             let source = Source::parse(&source);
+             let loaded = tokio::task::spawn_blocking(move || {
+                 let rtp = std::fs::read(&path)
+                     .map_err(|e| AppError::Internal(format!("{}: {e}", path.display())))?;
+-                prepare(&runtime, &dir, &host_version, &rtp, source, None)
++                prepare(&runtime, &dir, &host_version, &rtp, source, None, &backends)
+             })
+             .await
+             .map_err(|e| AppError::Internal(e.to_string()))?;
+@@ -1194,10 +1221,23 @@ impl PluginHost {
+         let settings = settings_source(plugin.clone());
+         let core =
+             person.map(|p| super::core_api::source(self.core_caller(pool, &plugin, Some(p))));
++        let backend = plugin
++            .manifest
++            .capabilities
++            .native_backend
++            .then(|| {
++                self.native_backends
++                    .get(&plugin.manifest.plugin.id)
++                    .cloned()
++            })
++            .flatten();
+         let started = Instant::now();
+-        let result = run_call(&CALLS, QUEUE_WAIT, move || match core {
+-            Some(core) => runtime.handle_http_as(&call.loaded, req, budget, settings, Some(core)),
+-            None => runtime.handle_http(&call.loaded, req, budget, settings),
++        let result = run_call(&CALLS, QUEUE_WAIT, move || match (backend, core) {
++            (Some(backend), _) => (backend.call)(req),
++            (None, Some(core)) => {
++                runtime.handle_http_as(&call.loaded, req, budget, settings, Some(core))
++            }
++            (None, None) => runtime.handle_http(&call.loaded, req, budget, settings),
+         })
+         .await;
+         let counters = Counters::global();
+@@ -1740,6 +1780,7 @@ fn prepare(
+     rtp: &[u8],
+     source: Source,
+     approved: Option<HashMap<String, BTreeSet<(&'static str, String)>>>,
++    backends: &HashMap<String, NativeBackend>,
+ ) -> AppResult<Installed> {
+     let write = approved.is_some();
+     let package = Package::read(rtp).map_err(|e| AppError::Validation(e.to_string()))?;
+@@ -1777,8 +1818,24 @@ fn prepare(
+     }
+ 
+     // Its routes and database come from the code, read without running it.
+-    let code = super::inspect::inspect(&package.wasm)
++    let mut code = super::inspect::inspect(&package.wasm)
+         .map_err(|e| AppError::Validation(format!("plugin {id}: {e}")))?;
++    let native = if code.native_backend {
++        let native = backends.get(&id).ok_or_else(|| {
++            AppError::Validation(format!(
++                "plugin {id} requires an operator-registered native backend"
++            ))
++        })?;
++        if !code.routes.is_empty() || code.sql || !package.migrations.is_empty() {
++            return Err(AppError::Validation(format!(
++                "plugin {id} delegates its routes and database to its native backend"
++            )));
++        }
++        code.routes = native.routes.clone();
++        Some(native)
++    } else {
++        None
++    };
+     manifest
+         .read_code(code)
+         .map_err(|e| AppError::Validation(format!("plugin {id}: {e}")))?;
+@@ -1831,6 +1888,9 @@ fn prepare(
+             )));
+         }
+ 
++        if let Some(native) = native {
++            (native.prepare)()?;
++        }
+         if let Some(db) = &db {
+             db.migrate(&package.migrations)
+                 .map_err(|e| AppError::Validation(format!("plugin {id}: {e}")))?;
+diff --git a/apps/server/src/plugins/inspect.rs b/apps/server/src/plugins/inspect.rs
+index d361157..6142b73 100644
+--- a/apps/server/src/plugins/inspect.rs
++++ b/apps/server/src/plugins/inspect.rs
+@@ -7,7 +7,7 @@
+ 
+ use wasmparser::{Parser, Payload};
+ 
+-use super::manifest::{EventSpec, JobSpec, Route, Task};
++use super::manifest::{EventSpec, JobSpec, McpTool, Route, Task};
+ 
+ #[derive(Debug, thiserror::Error)]
+ #[error("{0}")]
+@@ -16,6 +16,8 @@ pub struct InspectError(String);
+ /// What the code declares.
+ #[derive(Debug, Default)]
+ pub struct Code {
++    pub mcp_tools: Vec<McpTool>,
++    pub native_backend: bool,
+     pub routes: Vec<Route>,
+     pub tasks: Vec<Task>,
+     pub jobs: Vec<JobSpec>,
+@@ -48,6 +50,13 @@ pub fn inspect(wasm: &[u8]) -> Result<Code, InspectError> {
+             Payload::CustomSection(section) if section.name() == "rustrak:events" => {
+                 code.events.extend(lines(section.name(), section.data())?);
+             }
++            Payload::CustomSection(section) if section.name() == "rustrak:mcp-tools" => {
++                code.mcp_tools
++                    .extend(lines(section.name(), section.data())?);
++            }
++            Payload::CustomSection(section) if section.name() == "rustrak:native-backend" => {
++                code.native_backend = true;
++            }
+             Payload::ComponentImportSection(imports) => {
+                 for import in imports {
+                     let import =
+diff --git a/apps/server/src/plugins/manifest.rs b/apps/server/src/plugins/manifest.rs
+index e158137..c4a2afe 100644
+--- a/apps/server/src/plugins/manifest.rs
++++ b/apps/server/src/plugins/manifest.rs
+@@ -39,6 +39,8 @@ pub struct Manifest {
+     pub events: Vec<EventSpec>,
+     #[serde(default)]
+     pub permissions: Vec<PermissionSpec>,
++    #[serde(skip)]
++    pub mcp_tools: Vec<McpTool>,
+     /// What the admin can change; Rustrak draws the form.
+     #[serde(default)]
+     pub settings: Vec<super::settings::SettingSpec>,
+@@ -66,6 +68,9 @@ pub struct PluginInfo {
+ #[derive(Debug, Serialize, Deserialize)]
+ #[serde(deny_unknown_fields)]
+ pub struct Capabilities {
++    /// Only a server binary with a backend registered for the plugin ID may load it.
++    #[serde(skip)]
++    pub native_backend: bool,
+     /// Not in the TOML: whether the code imports its database.
+     #[serde(skip)]
+     pub sql: bool,
+@@ -131,6 +136,7 @@ impl Capabilities {
+ impl Default for Capabilities {
+     fn default() -> Self {
+         Self {
++            native_backend: false,
+             sql: false,
+             storage_mb: default_storage_mb(),
+             allowed_hosts: Vec::new(),
+@@ -238,6 +244,48 @@ pub struct Route {
+     pub requires: Option<String>,
+ }
+ 
++/// Exposes one authenticated JSON POST route on Rustrak's MCP server.
++#[derive(Debug, Clone, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct McpTool {
++    pub name: String,
++    pub description: String,
++    pub route: String,
++    pub input_schema: serde_json::Map<String, serde_json::Value>,
++    #[serde(default)]
++    pub read_only: bool,
++}
++
++impl McpTool {
++    pub fn schema(&self) -> Result<serde_json::Map<String, serde_json::Value>, &'static str> {
++        let schema = self.input_schema.clone();
++        if schema.get("type").and_then(serde_json::Value::as_str) != Some("object")
++            || !schema
++                .get("properties")
++                .is_none_or(serde_json::Value::is_object)
++            || !schema.get("required").is_none_or(|value| {
++                value
++                    .as_array()
++                    .is_some_and(|names| names.iter().all(serde_json::Value::is_string))
++            })
++        {
++            return Err("input schema must describe an object with properties and required keys");
++        }
++        if schema
++            .get("properties")
++            .and_then(serde_json::Value::as_object)
++            .is_some_and(|props| props.contains_key("project_id"))
++            || schema
++                .get("required")
++                .and_then(serde_json::Value::as_array)
++                .is_some_and(|keys| keys.iter().any(|key| key == "project_id"))
++        {
++            return Err("project_id is supplied by the host for project tools");
++        }
++        Ok(schema)
++    }
++}
++
+ /// A scheduled task: the function the SDK's `#[task]` names, and when it
+ /// runs, a five-field crontab read in UTC: written in the code, or the value
+ /// of one of the plugin's instance text settings, which the admin changes.
+@@ -404,6 +452,48 @@ impl Manifest {
+                     .map_err(|e| ManifestError(format!("route {key}: {e}")))?;
+             }
+         }
++        let mut tool_names = HashSet::new();
++        if code.mcp_tools.len() > 32 {
++            return fail("a plugin may register at most 32 MCP tools");
++        }
++        for tool in &code.mcp_tools {
++            if tool.name.len() > 48
++                || tool.name.is_empty()
++                || !tool
++                    .name
++                    .bytes()
++                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
++                || !tool_names.insert(&tool.name)
++            {
++                return fail(format!("invalid or duplicate MCP tool name {}", tool.name));
++            }
++            if tool.description.trim().is_empty()
++                || tool.description.len() > 8192
++                || serde_json::Value::Object(tool.input_schema.clone())
++                    .to_string()
++                    .len()
++                    > 16384
++            {
++                return fail(format!(
++                    "MCP tool {} needs a description and a bounded input schema",
++                    tool.name
++                ));
++            }
++            tool.schema()
++                .map_err(|error| ManifestError(format!("MCP tool {}: {error}", tool.name)))?;
++        }
++        for tool in &code.mcp_tools {
++            let route = code
++                .routes
++                .iter()
++                .find(|route| route.method == Method::Post && route.path == tool.route);
++            if !route.is_some_and(|route| route.auth == Auth::User && route.requires.is_some()) {
++                return fail(format!(
++                    "MCP tool {} needs an authenticated POST route with a permission",
++                    tool.name
++                ));
++            }
++        }
+         let mut tasks = HashSet::new();
+         for task in &code.tasks {
+             if !tasks.insert(task.name.as_str()) {
+@@ -454,6 +544,8 @@ impl Manifest {
+                 ));
+             }
+         }
++        self.mcp_tools = code.mcp_tools;
++        self.capabilities.native_backend = code.native_backend;
+         self.routes = code.routes;
+         self.tasks = code.tasks;
+         self.jobs = code.jobs;
+@@ -631,7 +723,16 @@ impl Manifest {
+                     .flat_map(|d| parse_hosts(d).unwrap_or_default())
+                     .map(|h| ("capabilities.allowed_hosts", h)),
+             )
++            .chain(
++                c.native_backend
++                    .then(|| ("capabilities.native_backend", self.plugin.id.clone())),
++            )
+             .chain(self.events.iter().map(|e| ("events", e.kind.clone())))
++            .chain(
++                self.mcp_tools
++                    .iter()
++                    .map(|tool| ("mcp_tools", format!("{}:{}", tool.name, tool.route))),
++            )
+             .collect()
+     }
+ 
+@@ -666,3 +767,69 @@ impl Manifest {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod mcp_tests {
++    use super::*;
++    use serde_json::json;
++
++    fn manifest() -> Manifest {
++        Manifest::parse(
++            r#"
++[plugin]
++id = "reports"
++name = "Reports"
++version = "1.0.0"
++rustrak = ">=0.39.1"
++world = "0.1.4"
++
++[[permissions]]
++resource = "report"
++scope = "project"
++actions = ["read"]
++"#,
++        )
++        .unwrap()
++    }
++
++    fn code(auth: Auth, requires: Option<&str>) -> super::super::inspect::Code {
++        super::super::inspect::Code {
++            routes: vec![Route {
++                method: Method::Post,
++                path: "/query".into(),
++                auth,
++                scope: Scope::Project,
++                requires: requires.map(str::to_owned),
++            }],
++            mcp_tools: vec![McpTool {
++                name: "query".into(),
++                description: "Read the report".into(),
++                route: "/query".into(),
++                input_schema: json!({"type": "object"}).as_object().unwrap().clone(),
++                read_only: true,
++            }],
++            ..Default::default()
++        }
++    }
++
++    #[test]
++    fn tools_require_an_authenticated_route_with_a_permission() {
++        assert!(
++            manifest()
++                .read_code(code(Auth::User, Some("report:read")))
++                .is_ok()
++        );
++        assert!(manifest().read_code(code(Auth::User, None)).is_err());
++        assert!(manifest().read_code(code(Auth::Public, None)).is_err());
++    }
++
++    #[test]
++    fn tools_cannot_claim_the_host_project_argument() {
++        let mut code = code(Auth::User, Some("report:read"));
++        code.mcp_tools[0].input_schema.insert(
++            "properties".into(),
++            json!({"project_id": {"type": "string"}}),
++        );
++        assert!(manifest().read_code(code).is_err());
++    }
++}
+diff --git a/apps/server/src/routes/plugins.rs b/apps/server/src/routes/plugins.rs
+index eae7f54..5937d5e 100644
+--- a/apps/server/src/routes/plugins.rs
++++ b/apps/server/src/routes/plugins.rs
+@@ -22,9 +22,9 @@ use crate::plugins::runtime::{CallError, Request};
+ use crate::services::ProjectService;
+ 
+ /// CPU budget of one request.
+-const BUDGET: Duration = Duration::from_secs(2);
++pub(crate) const BUDGET: Duration = Duration::from_secs(2);
+ /// Largest request body a plugin is handed.
+-const MAX_BODY: usize = 1024 * 1024;
++pub(crate) const MAX_BODY: usize = 1024 * 1024;
+ 
+ pub fn configure(cfg: &mut web::ServiceConfig) {
+     cfg.route("/api/plugins", web::get().to(list_plugins))
+@@ -767,7 +767,7 @@ async fn project_route(
+ 
+ /// The route's `requires`, a permission its plugin declares, checked like
+ /// Rustrak's own: through the caller's roles, where the manifest scopes it.
+-fn check_requires(
++pub(crate) fn check_requires(
+     actor: &ApiActor,
+     plugin: &Installed,
+     route: &Route,
+@@ -853,7 +853,7 @@ const REFUSED: &[&str] = &[
+     "connection",
+ ];
+ 
+-fn respond(
++pub(crate) fn respond(
+     result: Result<crate::plugins::runtime::Response, CallError>,
+ ) -> AppResult<HttpResponse> {
+     match result {
+diff --git a/apps/server/src/main.rs b/apps/server/src/server.rs
+similarity index 89%
+copy from apps/server/src/main.rs
+copy to apps/server/src/server.rs
+index ea7c1ea..db0e1d6 100644
+--- a/apps/server/src/main.rs
++++ b/apps/server/src/server.rs
+@@ -1,22 +1,24 @@
+ use actix_web::HttpServer;
+ 
+-use rustrak::app::{AppState, app};
+-use rustrak::bootstrap::{self, file::BootstrapFile};
+-use rustrak::config;
+-use rustrak::db;
+-use rustrak::services::AuthTokenService;
+-use rustrak::telemetry::TelemetryStatus;
++use crate::app::{AppState, app};
++use crate::bootstrap::{self, file::BootstrapFile};
++use crate::config;
++use crate::db;
++use crate::plugins::host::PluginHost;
++use crate::services::AuthTokenService;
++use crate::telemetry::TelemetryStatus;
+ 
+-#[global_allocator]
+-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+-
+-fn main() -> std::io::Result<()> {
++/// Runs the normal server lifecycle with the native backends registered by a
++/// server distribution. Pass `Ok` to use the default plugin host.
++pub fn run(
++    configure_plugins: impl FnOnce(PluginHost) -> std::io::Result<PluginHost>,
++) -> std::io::Result<()> {
+     dotenvy::dotenv().ok();
+     if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+-        let healthy = rustrak::healthcheck::healthy(&rustrak::healthcheck::local_addrs());
++        let healthy = crate::healthcheck::healthy(&crate::healthcheck::local_addrs());
+         std::process::exit(if healthy { 0 } else { 1 });
+     }
+-    rustrak::allocator::tune();
++    crate::allocator::tune();
+ 
+     let log_timezone = config::log_timezone();
+     let tz = log_timezone.clone().ok().flatten();
+@@ -27,7 +29,7 @@ fn main() -> std::io::Result<()> {
+             writeln!(
+                 buf,
+                 "[{} {level_style}{}{level_style:#} {}] {}",
+-                rustrak::logging::format_log_timestamp(chrono::Utc::now(), tz),
++                crate::logging::format_log_timestamp(chrono::Utc::now(), tz),
+                 record.level(),
+                 record.target(),
+                 record.args()
+@@ -57,17 +59,16 @@ fn main() -> std::io::Result<()> {
+             .build()
+             .expect("cannot start the main runtime")
+     })
+-    .block_on(serve(config, bootstrap_file))
++    .block_on(serve(config, bootstrap_file, configure_plugins))
+ }
+ 
+ async fn serve(
+     config: config::Config,
+     bootstrap_file: Option<BootstrapFile>,
++    configure_plugins: impl FnOnce(PluginHost) -> std::io::Result<PluginHost>,
+ ) -> std::io::Result<()> {
+     log::info!("Starting Rustrak server on {}:{}", config.host, config.port);
+-    rustrak::services::notification::allow_private_destinations(
+-        config.alerts_allow_private_networks,
+-    );
++    crate::services::notification::allow_private_destinations(config.alerts_allow_private_networks);
+     if !config.auth_trusted_networks.is_empty() {
+         log::warn!(
+             "RUSTRAK_AUTH_TRUSTED_NETWORKS is set: requests from {} act as the owner without signing in. \
+@@ -98,7 +99,7 @@ async fn serve(
+     // A SQLite file from before incremental mode never shrinks; say so once.
+     // On Postgres compacting is a tool on offer, not a state to warn about.
+     #[cfg(feature = "sqlite")]
+-    match rustrak::db::maintenance::compaction(&db_pool).await {
++    match crate::db::maintenance::compaction(&db_pool).await {
+         Ok(compaction) if compaction.needed => log::warn!(
+             "This SQLite database was created by an earlier version of Rustrak and \
+              never gives deleted data's space back to the disk ({} MiB could be freed \
+@@ -112,7 +113,7 @@ async fn serve(
+ 
+     // Anonymous telemetry. Counted always (the preview endpoint shows the
+     // operator what would leave), sent only when every switch agrees.
+-    rustrak::telemetry::install_panic_hook(rustrak::telemetry::Counters::global());
++    crate::telemetry::install_panic_hook(crate::telemetry::Counters::global());
+ 
+     // A one-off migration of tokens stored before they were hashed.
+     match AuthTokenService::hash_plaintext_tokens(&db_pool).await {
+@@ -148,7 +149,7 @@ async fn serve(
+     let dashboard_dir = config.dashboard.dir.clone();
+     let dashboard_enabled = config.dashboard.enabled;
+ 
+-    let state = AppState::build(config, db_pool.clone())
++    let state = AppState::build_with_plugins(config, db_pool.clone(), configure_plugins)
+         .await
+         .map_err(|e| {
+             log::error!("{e}");
+@@ -164,7 +165,7 @@ async fn serve(
+     }
+     match **state.telemetry_status {
+         TelemetryStatus::Enabled { .. } => {
+-            let instance = rustrak::telemetry::instance_id(&db_pool)
++            let instance = crate::telemetry::instance_id(&db_pool)
+                 .await
+                 .unwrap_or_else(|_| "unknown".to_string());
+             log::info!(
+diff --git a/apps/server/tests/fixtures/hello-plugin/src/server/routes/echo.rs b/apps/server/tests/fixtures/hello-plugin/src/server/routes/echo.rs
+index c3a99ff..15c7c14 100644
+--- a/apps/server/tests/fixtures/hello-plugin/src/server/routes/echo.rs
++++ b/apps/server/tests/fixtures/hello-plugin/src/server/routes/echo.rs
+@@ -10,3 +10,12 @@ struct Echo {
+ fn echo(body: Json<Echo>) -> Json<Echo> {
+     body
+ }
++
++rustrak_plugin::mcp_tool!(
++    r#"{"name":"echo","description":"Echo the given message","route":"/mcp-echo","input_schema":{"type":"object","properties":{"message":{"type":"string"}},"required":["message"],"additionalProperties":false},"read_only":true}"#
++);
++
++#[post("/mcp-echo", requires = crate::Perm::Stats.read())]
++fn mcp_echo(body: Json<Echo>) -> Json<Echo> {
++    body
++}
+diff --git a/apps/server/tests/integration/mcp_test.rs b/apps/server/tests/integration/mcp_test.rs
+index 1e9c468..da782cc 100644
+--- a/apps/server/tests/integration/mcp_test.rs
++++ b/apps/server/tests/integration/mcp_test.rs
+@@ -838,3 +838,84 @@ async fn a_project_viewer_cannot_create_an_alert_rule_through_mcp() {
+         .unwrap();
+     assert!(rules.is_empty());
+ }
++
++#[actix_web::test]
++async fn plugin_tools_use_the_registered_route_and_its_permissions() {
++    let db = TestDb::new().await;
++    let visible = seed_project(&db.pool, "Visible").await;
++    let inactive = seed_project(&db.pool, "Inactive").await;
++    let admin = create_test_token(&db.pool).await;
++    let (member, member_token) = seed_member_token(&db.pool, "plugin-member@example.com").await;
++    crate::common::grant_project_role(&db.pool, visible, member, "Viewer")
++        .await
++        .unwrap();
++    let state = crate::common::state(&db.pool, crate::common::config()).await;
++    state
++        .plugins
++        .install(
++            &db.pool,
++            crate::common::plugins::hello_rtp(),
++            rustrak::plugins::host::Source::Upload,
++        )
++        .await
++        .unwrap();
++    state
++        .plugins
++        .set_projects(&db.pool, "hello", false, Some(&[visible]))
++        .await
++        .unwrap();
++    let app = crate::common::app_with(&state).await;
++    assert_eq!(
++        test::call_service(&app, set_mcp(&admin, true).to_request())
++            .await
++            .status(),
++        200
++    );
++
++    let tools: Value = test::call_and_read_body_json(&app, list_tools(&admin).to_request()).await;
++    let registered = tools["result"]["tools"]
++        .as_array()
++        .unwrap()
++        .iter()
++        .find(|tool| tool["name"] == "plugin_hello__echo")
++        .expect("plugin tool is listed");
++    assert_eq!(
++        registered["inputSchema"]["properties"]["project_id"]["type"],
++        "integer"
++    );
++
++    let tools: Value =
++        test::call_and_read_body_json(&app, list_tools(&member_token).to_request()).await;
++    assert!(
++        tools["result"]["tools"]
++            .as_array()
++            .unwrap()
++            .iter()
++            .all(|tool| tool["name"] != "plugin_hello__echo")
++    );
++
++    for (token, project, error) in [
++        (&admin, visible, false),
++        (&admin, inactive, true),
++        (&member_token, visible, true),
++    ] {
++        let response: Value = test::call_and_read_body_json(
++            &app,
++            call_tool(
++                Some(token),
++                "plugin_hello__echo",
++                json!({"project_id": project, "message": "hello"}),
++            )
++            .to_request(),
++        )
++        .await;
++        assert_eq!(
++            response["result"]["isError"].as_bool().unwrap_or(false),
++            error,
++            "{response}"
++        );
++        if !error {
++            assert_eq!(tool_output(&response), json!({"message": "hello"}));
++        }
++    }
++}
+diff --git a/packages/rustrak-plugin/src/lib.rs b/packages/rustrak-plugin/src/lib.rs
+index 658b181..8697a20 100644
+--- a/packages/rustrak-plugin/src/lib.rs
++++ b/packages/rustrak-plugin/src/lib.rs
+@@ -192,3 +192,39 @@ pub mod __private {
+         }
+     }
+ }
++
++/// Registers an MCP tool backed by a permission-protected POST route.
++///
++/// The descriptor is a single JSON object with `name`, `description`, `route`
++/// `input_schema` and optional `read_only` fields.
++#[macro_export]
++macro_rules! mcp_tool {
++    ($descriptor:literal) => {
++        const _: () = {
++            const JSON: &[u8] = concat!($descriptor, "\n").as_bytes();
++            #[used]
++            #[unsafe(link_section = "rustrak:mcp-tools")]
++            static DESCRIPTOR: [u8; JSON.len()] = {
++                let mut bytes = [0; JSON.len()];
++                let mut index = 0;
++                while index < JSON.len() {
++                    bytes[index] = JSON[index];
++                    index += 1;
++                }
++                bytes
++            };
++        };
++    };
++}
++
++/// Requires an operator-compiled backend registered for this plugin ID.
++#[macro_export]
++macro_rules! native_backend {
++    () => {
++        const _: () = {
++            #[used]
++            #[unsafe(link_section = "rustrak:native-backend")]
++            static NATIVE_BACKEND: [u8; 1] = [1];
++        };
++    };
++}

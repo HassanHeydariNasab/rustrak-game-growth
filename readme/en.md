@@ -11,3 +11,5 @@ The Rustrak project’s **Logs** page shows structured gameplay events. Search f
 The analytics permission covers reports and raw game events. The finance permission covers trusted backend submission of purchases, ad revenue, refunds and spend.
 
 Remote config supports version history, rollback, platform and build targeting, and staged rollouts. A/B tests use stable assignments, explicit exposure, mature outcome windows, and exposure balance checks.
+
+Connect an OAuth-capable AI assistant to Rustrak’s `/mcp`. The `plugin_game-growth__query` tool takes a project ID and a read-only SQL query over the same `events` and `gameplay` datasets as Widgets. It requires **Game analytics → Read** on the selected project.

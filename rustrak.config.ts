@@ -2,7 +2,7 @@ import { defineConfig } from '@rustrak/plugin';
 
 export default defineConfig({
   name: 'Game Growth',
-  rustrak: '>=0.37.0',
+  rustrak: '>=0.39.1',
   icon: 'performance',
   storageMb: 512,
   permissions: {
