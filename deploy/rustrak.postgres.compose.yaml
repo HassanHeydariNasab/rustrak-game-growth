@@ -52,7 +52,7 @@ services:
       context: *game-growth-source
       dockerfile: deploy/Dockerfile.rustrak
       additional_contexts:
-        rustrak-src: https://github.com/HassanHeydariNasab/rustrak.git
+        rustrak-src: https://github.com/HassanHeydariNasab/rustrak.git#codex/plugin-mcp-tools
     pull_policy: build
     restart: unless-stopped
     environment:
