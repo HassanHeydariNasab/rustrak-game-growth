@@ -1,6 +1,8 @@
+x-postgres-image: &postgres-image postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+
 services:
   postgres:
-    image: postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+    image: *postgres-image
     restart: unless-stopped
     mem_limit: 1536m
     shm_size: 256m
@@ -18,26 +20,114 @@ services:
       timeout: 2s
       retries: 20
 
+  postgres-init:
+    image: *postgres-image
+    restart: "no"
+    environment:
+      PGHOST: postgres
+      PGDATABASE: postgres
+      PGUSER: rustrak_db_admin
+      PGPASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set PostgreSQL administrator password}
+      RUSTRAK_DB_PASSWORD: ${RUSTRAK_DB_PASSWORD:?Set the Rustrak database password}
+      GAME_GROWTH_DB_PASSWORD: ${GAME_GROWTH_DB_PASSWORD:?Set the Game Growth database password}
+    entrypoint: [sh, -ec]
+    command:
+      - |
+        psql -X -v ON_ERROR_STOP=1 -v core_password="$$RUSTRAK_DB_PASSWORD" -v growth_password="$$GAME_GROWTH_DB_PASSWORD" <<'SQL'
+        SELECT format('CREATE ROLE rustrak_core LOGIN PASSWORD %L', :'core_password')
+          WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'rustrak_core') \gexec
+        SELECT format('CREATE ROLE game_growth LOGIN PASSWORD %L', :'growth_password')
+          WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'game_growth') \gexec
+        SELECT 'CREATE DATABASE rustrak_core OWNER rustrak_core'
+          WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'rustrak_core') \gexec
+        SQL
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   rustrak:
-    image: ${RUSTRAK_SERVER_IMAGE:-rustrak-game-growth:0.39.1}
-    pull_policy: never
+    image: rustrak-mcp:0.40.0
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.rustrak
+      additional_contexts:
+        rustrak-src: https://github.com/HassanHeydariNasab/rustrak.git#8092f4b67784f92ec9d67cf41bc1de9da4e573af
+    pull_policy: build
     restart: unless-stopped
     environment:
       PUBLIC_URL: ${PUBLIC_URL:?Set the HTTPS URL for Rustrak}
       DATABASE_URL: postgres://rustrak_core:${RUSTRAK_DB_PASSWORD:?Set the Rustrak database password}@postgres:5432/rustrak_core
       DASHBOARD_URL: ${DASHBOARD_URL:-}
-      GAME_GROWTH_DATABASE_URL: postgres://game_growth:${GAME_GROWTH_DB_PASSWORD:?Set the Game Growth database password}@postgres:5432/rustrak_core
-      GAME_GROWTH_SCHEMA_ADMIN_URL: ${GAME_GROWTH_SCHEMA_ADMIN_URL:-}
       SESSION_SECRET_KEY: ${SESSION_SECRET_KEY:?Set a persistent session secret}
       CREATE_SUPERUSER: ${CREATE_SUPERUSER:-}
+      RUSTRAK_BOOTSTRAP_TOKEN: ${RUSTRAK_BOOTSTRAP_TOKEN:?Set the bootstrap or existing owner API token}
       SSL_PROXY: "true"
       RUSTRAK_TELEMETRY: "off"
     expose: ["8080"]
     volumes:
       - rustrak_pg_core_data:/data
     depends_on:
-      postgres:
+      postgres-init:
+        condition: service_completed_successfully
+
+  game-growth-schema:
+    image: *postgres-image
+    restart: "no"
+    environment:
+      PGHOST: postgres
+      PGDATABASE: rustrak_core
+      PGUSER: rustrak_db_admin
+      PGPASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set PostgreSQL administrator password}
+    configs:
+      - source: game_growth_schema
+        target: /schema.sql
+    entrypoint: [sh, -ec]
+    command:
+      - |
+        exists=$$(psql -X -v ON_ERROR_STOP=1 -Atc "SELECT to_regnamespace('game_growth') IS NOT NULL")
+        if [ "$$exists" = f ]; then
+          psql -X -v ON_ERROR_STOP=1 -f /schema.sql
+        elif [ "$$exists" != t ]; then
+          exit 1
+        fi
+    depends_on:
+      rustrak:
         condition: service_healthy
+
+  game-growth:
+    image: game-growth-postgres:0.7.0
+    build:
+      context: ..
+      dockerfile: postgres/Dockerfile
+    pull_policy: build
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://game_growth:${GAME_GROWTH_DB_PASSWORD:?Set the Game Growth database password}@postgres:5432/rustrak_core
+      GAME_GROWTH_BACKEND_TOKEN: ${GAME_GROWTH_BACKEND_TOKEN:?Generate a 64-character hexadecimal token}
+    expose: ["8081"]
+    depends_on:
+      game-growth-schema:
+        condition: service_completed_successfully
+
+  game-growth-setup:
+    image: game-growth-setup:0.7.0
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.plugin-setup
+    pull_policy: build
+    restart: "no"
+    environment:
+      RUSTRAK_BOOTSTRAP_TOKEN: ${RUSTRAK_BOOTSTRAP_TOKEN:?Set the bootstrap or existing owner API token}
+      GAME_GROWTH_BACKEND_TOKEN: ${GAME_GROWTH_BACKEND_TOKEN:?Generate a 64-character hexadecimal token}
+    depends_on:
+      rustrak:
+        condition: service_healthy
+      game-growth:
+        condition: service_healthy
+
+configs:
+  game_growth_schema:
+    file: ../postgres/logs-schema.sql
 
 volumes:
   postgres_data:

@@ -1,14 +1,33 @@
 # Game Growth for Rustrak
 
-Game Growth is a project-scoped analytics plugin for the PostgreSQL build of Rustrak v0.39.1 with the patches in this repository. It connects campaign acquisition to exact-day retention, a first-match funnel, progression outcomes, device/build breakdowns, and revenue. The dashboard includes a campaign link builder, campaign drill-down, CSV export, and manual campaign spend entry. The Widgets tab adds customizable player reports. Rustrak’s MCP server exposes a read-only Game Growth SQL tool. Rustrak project Logs includes structured gameplay events. Live controls add remote configuration, staged rollouts, and A/B tests.
+Game Growth is a project-scoped analytics plugin for the PostgreSQL build of Rustrak v0.40.0, using the temporary MCP-enabled fork. It connects campaign acquisition to exact-day retention, a first-match funnel, progression outcomes, device/build breakdowns, and revenue. The dashboard includes a campaign link builder, campaign drill-down, CSV export, and manual campaign spend entry. The Widgets tab adds customizable player reports. Rustrak’s MCP server exposes a read-only Game Growth SQL tool. Rustrak project Logs includes structured gameplay events. Live controls add remote configuration, staged rollouts, and A/B tests.
 
 ## Deploy with PostgreSQL
 
-Game Growth runs in the Rustrak server process. Rustrak handles the plugin’s API routes and calls its PostgreSQL backend with a dedicated `game_growth` login against the same database as Rustrak.
+Game Growth uses ordinary Rustrak WASM plugin routes. Rustrak authenticates each request and enforces project activation and permissions. The plugin forwards authorized requests to the private Game Growth HTTP service, which queries the same PostgreSQL database with the dedicated `game_growth` role. The temporary Rustrak fork adds MCP tool registration.
 
-1. Build the custom Rustrak image with `deploy/build-rustrak-image.sh` using Node.js 24, pnpm and Docker. Deploy it with the [PostgreSQL Compose stack](deploy/rustrak.postgres.compose.yaml), keeping your existing Rustrak domain and PostgreSQL volumes.
-2. For a fresh Game Growth schema, create the `game_growth` login and apply [postgres/logs-schema.sql](postgres/logs-schema.sql) as the database administrator. To let installation initialize a fresh schema, set `GAME_GROWTH_SCHEMA_ADMIN_URL` to administrator credentials for the same database. The schema contains the unified `game_growth.events` view and the indexed `game_growth.event_receipts` lookup.
-3. Build the package with `rustup target add wasm32-wasip2`, `npm ci`, and `npm run build` using Rust 1.98 or later. Upload `dist/game-growth-0.6.0.rtp` under **Settings → Plugins**, approve the new backend and tool registration, enable it for the game projects and grant **Game analytics**, **Game finance** and **Live controls** as appropriate. Run `npm run check` to type-check the dashboard.
+Run the [Compose stack](deploy/rustrak.postgres.compose.yaml) from this repository checkout with Docker Compose and BuildKit:
+
+```bash
+test -f deploy/.env || cp deploy/.env.example deploy/.env
+# Fill in deploy/.env first.
+docker compose --env-file deploy/.env -f deploy/rustrak.postgres.compose.yaml up -d --build
+```
+
+Set `PUBLIC_URL`, your database passwords, `SESSION_SECRET_KEY`, and `GAME_GROWTH_BACKEND_TOKEN` in the environment file. Generate independent 64-character hexadecimal tokens with `openssl rand -hex 32`. For a fresh instance, set `CREATE_SUPERUSER` to the first dashboard owner's credentials and generate `RUSTRAK_BOOTSTRAP_TOKEN` with `openssl rand -hex 20`. For an existing instance with API tokens, use a valid unscoped owner API token as `RUSTRAK_BOOTSTRAP_TOKEN`. The deployment installer needs that permission to install and configure the plugin.
+
+Compose:
+
+- Builds Rustrak from the pinned MCP-only commit in [the temporary fork](https://github.com/HassanHeydariNasab/rustrak/tree/codex/plugin-mcp-tools), including its dashboard.
+- Provisions missing database roles and the `rustrak_core` database, then starts Rustrak and waits for its migrations.
+- Initializes [the Game Growth schema](postgres/logs-schema.sql) if missing, and starts the private Game Growth PostgreSQL service.
+- Builds, installs or upgrades, and configures the bundled Game Growth plugin, then enables MCP. Existing project activation choices are preserved.
+
+After the setup container exits successfully, enable Game Growth for the desired projects in **Settings → Plugins** and grant **Game analytics**, **Game finance** and **Live controls** as appropriate. The service host, port and shared token are configured automatically. `docker compose --env-file deploy/.env -f deploy/rustrak.postgres.compose.yaml logs game-growth-setup` reports installation progress.
+
+When upgrading, retain the existing Compose project name, `postgres_data` and `rustrak_pg_core_data` volumes, database passwords and public Rustrak hostname. Initialization creates missing roles and schema only; existing installations must have the current Game Growth schema. Configure the public reverse proxy to reach Rustrak on port 8080. Remove any older rule forwarding Game Growth paths directly to the database service once the setup succeeds. The service listens privately on port 8081. Plugin HTTP requests have Rustrak's two-second execution budget; keep analytics queries bounded.
+
+For development outside Compose, `npm ci`, `npm run check` and `npm run build` produce `dist/game-growth-0.7.0.rtp` using Node.js 24 and Rust with the `wasm32-wasip2` target. The individual image build scripts remain available.
 
 ## SQL widgets
 
@@ -27,7 +46,7 @@ Presets include landing views, Android download clicks, landing activity, campai
 
 Enable **Settings → AI assistants (MCP)** and connect an OAuth-capable client to `https://<rustrak-dashboard>/mcp`. The shared tool list includes `plugin_game-growth__query` when the signed-in user has **Game analytics → Read** on an active project. Pass a numeric `project_id` and a read-only `sql` query over `events`. The tool runs the same project-scoped SQL handler as dashboard widgets.
 
-[The reusable Rustrak patch](deploy/rustrak-plugin-tools.patch) adds tool registration to the Rust plugin SDK and host. An ordinary WASM plugin can publish an authenticated JSON POST route as a tool. Custom distributions can call `rustrak::server::run` with a setup function that registers any number of operator-supplied native backends by plugin ID. [This distribution’s entry point](deploy/distribution/src/main.rs) uses that API to register the Game Growth backend.
+[The MCP-enabled Rustrak fork](https://github.com/HassanHeydariNasab/rustrak/tree/codex/plugin-mcp-tools) adds MCP tool registration to the Rust plugin SDK and host. A WASM plugin exposes an authenticated JSON POST route as a tool. Rustrak checks the caller's project and route permissions before the plugin forwards a query to Game Growth's database service.
 
 ## Rustrak Logs
 
@@ -56,7 +75,7 @@ GameGrowth.end_session()
 
 Call `end_session()` before quitting the scene tree. The adapter checkpoints Android playtime every five seconds, persists every gameplay event before sending it through Sentry, and checks receipts in batches of up to 32 while the game is active. Unconfirmed events are retried with their original IDs and occurrence times, including after relaunch. Web exports also store pending events individually in browser local storage. Events older than 30 days expire.
 
-Deploy the database definitions, analytics service and proxy rule before shipping the updated adapter. The adapter sends `POST /api/projects/{project_id}/plugins/game-growth/events/receipts` with the DSN public key in `X-Rustrak-Key` and a JSON body containing `platform`, `player_id` and `event_ids` (1–32 IDs). The response is a JSON array of supplied IDs found in that player's landing or gameplay logs for the project and platform. The previous session receipts URL also accepts these requests from installed clients.
+Deploy the database definitions and configure the Game Growth plugin and database service before shipping the updated adapter. The adapter sends `POST /api/projects/{project_id}/plugins/game-growth/events/receipts` with the DSN public key in `X-Rustrak-Key` and a JSON body containing `platform`, `player_id` and `event_ids` (1–32 IDs). The response is a JSON array of supplied IDs found in that player's landing or gameplay logs for the project and platform. The previous session receipts URL also accepts these requests from installed clients.
 
 The Sentry SDK handles log transport. The adapter queues up to 500 experiment exposures and retries transient failures. It generates an opaque local player ID by default. To associate verified revenue with a player, pass your own opaque backend-issued analytics ID and use the same value in the finance record. Supply it before the first session. Player identity is scoped to each platform, so the same ID on Android and web counts as two platform players.
 
@@ -147,4 +166,4 @@ Remote config is inspired by [Firebase staged rollouts](https://firebase.google.
 
 ## Verification
 
-`python3 tests/smoke.py BASE_URL SERVER_ENV` installs the package, creates two projects, posts synthetic events, and verifies reports and project boundaries. Use a disposable Rustrak server with a generated owner in `CREATE_SUPERUSER` and the PostgreSQL analytics service. Pass `--analytics-url URL` if the two API origins are separate in the test environment.
+`python3 tests/smoke.py BASE_URL SERVER_ENV` installs the package, creates two projects, posts synthetic events, and verifies reports and project boundaries. Use a disposable Rustrak server with `CREATE_SUPERUSER` and `GAME_GROWTH_BACKEND_TOKEN` in SERVER_ENV and the private PostgreSQL service running. Pass `--backend-host HOST --backend-port PORT` if the service is reachable at a different address from the Rustrak process. Pass `--preconfigured` for a Compose deployment that has already run the setup service; the test verifies the installed version and settings and uses them directly.

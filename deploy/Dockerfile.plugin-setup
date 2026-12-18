@@ -1,0 +1,21 @@
+FROM node:24-bookworm-slim AS node
+FROM lukemathwalker/cargo-chef:0.1.78-rust-1.100-slim-bookworm@sha256:2d369d25cfee2af64a8352d62e8f27aac046a10868046a507549cbc40ac5bf1d AS builder
+COPY --from=node /usr/local/bin/node /usr/local/bin/
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && rustup target add wasm32-wasip2
+WORKDIR /source
+COPY package.json package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
+COPY Cargo.toml Cargo.lock rustrak.config.ts tsconfig.json ./
+COPY src src
+COPY readme readme
+COPY deploy/build-widget-renderers.mjs deploy/build-widget-renderers.mjs
+RUN npm run build
+
+FROM python:3.13-alpine
+WORKDIR /app
+COPY --from=builder /source/dist/*.rtp /app/game-growth.rtp
+COPY deploy/setup-plugin.py /app/setup-plugin.py
+USER 65532:65532
+ENTRYPOINT ["python3", "/app/setup-plugin.py"]

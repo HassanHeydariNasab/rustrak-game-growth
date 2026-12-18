@@ -106,29 +106,18 @@ impl NoContent {
 }
 
 #[derive(Clone, Copy)]
-pub enum Access {
+enum Access {
     Public,
     Analytics,
     Controls,
     Finance,
 }
 
-impl Access {
-    pub fn requirement(self) -> Option<&'static str> {
-        match self {
-            Self::Public => None,
-            Self::Analytics => Some("analytics:read"),
-            Self::Controls => Some("controls:update"),
-            Self::Finance => Some("finance:create"),
-        }
-    }
-}
-
-/// The host uses this same route table to register permissions and dispatch calls.
-pub struct Route {
-    pub method: &'static str,
-    pub path: &'static str,
-    pub access: Access,
+/// Internal route dispatch. Rustrak authenticates and authorizes the plugin routes.
+struct Route {
+    method: &'static str,
+    path: &'static str,
+    access: Access,
     handler: fn(&Ctx, &str, &[u8]) -> Result<Response>,
 }
 
@@ -153,7 +142,7 @@ macro_rules! post {
     };
 }
 
-pub static ROUTES: &[Route] = &[
+static ROUTES: &[Route] = &[
     Route {
         method: "GET",
         path: "/report",
@@ -200,7 +189,7 @@ impl Backend {
     ) -> std::result::Result<Self, postgres::Error> {
         let mut config = url.parse::<postgres::Config>()?;
         config.options(
-            "-c search_path=game_growth,pg_catalog -c statement_timeout=3000 -c lock_timeout=1000",
+            "-c search_path=game_growth,pg_catalog -c statement_timeout=1400 -c lock_timeout=500",
         );
         config.connect_timeout(Duration::from_secs(3));
         let schema_admin = schema_admin_url
@@ -213,15 +202,15 @@ impl Backend {
         })
     }
 
-    /// Runs on the host's blocking pool at plugin install and boot.
+    /// Check or initialize the schema before the service starts accepting requests.
     pub fn prepare(&self) -> Result<()> {
         let pool = match self.pool.get() {
             Some(pool) => pool,
             None => {
                 let pool = Pool::builder()
-                    .max_size(16)
+                    .max_size(8)
                     .min_idle(Some(0))
-                    .connection_timeout(Duration::from_secs(3))
+                    .connection_timeout(Duration::from_millis(300))
                     .build(PostgresConnectionManager::new(self.config.clone(), NoTls))
                     .map_err(|error| Error::Internal(error.to_string()))?;
                 self.pool.get_or_init(|| pool)
@@ -277,7 +266,7 @@ impl Backend {
         else {
             return Response::empty(404);
         };
-        let Some(project) = project else {
+        let Some(project) = project.filter(|id| *id > 0 && *id <= i32::MAX as u64) else {
             return Response::empty(404);
         };
         let mut response = self
@@ -309,7 +298,7 @@ impl Backend {
 impl Drop for Backend {
     fn drop(&mut self) {
         if let Some(pool) = self.pool.take() {
-            // Synchronous PostgreSQL clients close off the host's async workers.
+            // Synchronous PostgreSQL clients close outside the async runtime.
             let _ = std::thread::spawn(move || drop(pool)).join();
         }
     }

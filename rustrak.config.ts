@@ -2,9 +2,14 @@ import { defineConfig } from '@rustrak/plugin';
 
 export default defineConfig({
   name: 'Game Growth',
-  rustrak: '>=0.39.1',
+  rustrak: '>=0.40.0',
   icon: 'performance',
-  storageMb: 512,
+  network: { allowedHosts: [{ setting: 'backendHost' }] },
+  settings: {
+    backendHost: { type: 'text', default: 'game-growth' },
+    backendPort: { type: 'number', default: 8081, integer: true, min: 1, max: 65535 },
+    backendToken: { type: 'secret', required: true },
+  },
   permissions: {
     analytics: { scope: 'project', actions: ['read'] },
     controls: { scope: 'project', actions: ['update'] },

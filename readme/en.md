@@ -2,7 +2,7 @@
 
 Game Growth brings campaign attribution, player retention, first-match conversion, level progression, device breakdowns, and revenue into a Rustrak project.
 
-Enable the plugin on a project, then open **Game Growth → Setup** for the event endpoint and campaign link builder. The source distribution includes a Godot adapter and an integration guide for Android and web.
+Configure the database service token in the plugin’s instance settings, enable the plugin on a project, then open **Game Growth → Setup** for the event endpoint and campaign link builder. The source distribution includes a Godot adapter and an integration guide for Android and web.
 
 **Game Growth → Widgets** runs read-only SQL against the unified events dataset. Start with a preset for landing views, Android download clicks, campaigns, active players, or playtime, then choose a table, chart, or single number.
 

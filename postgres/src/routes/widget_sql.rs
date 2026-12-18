@@ -139,30 +139,6 @@ pub(crate) fn validate_sql(sql: &str) -> Result<String> {
     ))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::validate_sql;
-
-    #[test]
-    fn preserves_query_source() {
-        let query = "-- hour group\nselect date_trunc('hour', occurred_at, 'Asia/Kolkata') AS \"时刻\"\nfrom events -- keep this comment";
-        assert_eq!(
-            validate_sql(query).unwrap(),
-            format!("SELECT * FROM (\n{query}\n) AS widget_query"),
-        );
-    }
-
-    #[test]
-    fn removes_statement_delimiters_without_editing_the_query() {
-        let query = "select '时刻;' AS \"时刻\"";
-        assert_eq!(
-            validate_sql(&format!(";  {query}; -- trailing comment")).unwrap(),
-            format!("SELECT * FROM (\n{query}\n) AS widget_query"),
-        );
-        assert!(validate_sql(&format!("{query}; SELECT 1")).is_err());
-    }
-}
-
 struct Validator {
     relations: HashSet<String>,
 }
@@ -289,5 +265,29 @@ impl Visitor for Validator {
             } => ControlFlow::Break("Custom SQL types are unavailable in widgets"),
             _ => ControlFlow::Continue(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_sql;
+
+    #[test]
+    fn preserves_query_source() {
+        let query = "-- hour group\nselect date_trunc('hour', occurred_at, 'Asia/Kolkata') AS \"时刻\"\nfrom events -- keep this comment";
+        assert_eq!(
+            validate_sql(query).unwrap(),
+            format!("SELECT * FROM (\n{query}\n) AS widget_query"),
+        );
+    }
+
+    #[test]
+    fn removes_statement_delimiters_without_editing_the_query() {
+        let query = "select '时刻;' AS \"时刻\"";
+        assert_eq!(
+            validate_sql(&format!(";  {query}; -- trailing comment")).unwrap(),
+            format!("SELECT * FROM (\n{query}\n) AS widget_query"),
+        );
+        assert!(validate_sql(&format!("{query}; SELECT 1")).is_err());
     }
 }

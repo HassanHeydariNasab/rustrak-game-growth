@@ -1,0 +1,9 @@
+**
+!postgres/
+!postgres/Cargo.toml
+!postgres/Cargo.lock
+!postgres/src/
+!postgres/src/**
+!postgres/logs-schema.sql
+!queries/
+!queries/**

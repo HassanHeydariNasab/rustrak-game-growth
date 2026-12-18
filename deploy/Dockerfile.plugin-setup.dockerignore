@@ -1,0 +1,15 @@
+**
+!package.json
+!package-lock.json
+!Cargo.toml
+!Cargo.lock
+!rustrak.config.ts
+!tsconfig.json
+!src/
+!src/**
+src/public/sql-renderers.js
+!readme/
+!readme/**
+!deploy/
+!deploy/build-widget-renderers.mjs
+!deploy/setup-plugin.py

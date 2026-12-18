@@ -15,5 +15,19 @@
       "label": "Live controls",
       "description": "Publish remote configuration and manage experiments."
     }
+  },
+  "settings": {
+    "backendHost": {
+      "label": "Database service host",
+      "description": "Private hostname of the Game Growth database service."
+    },
+    "backendPort": {
+      "label": "Database service port",
+      "description": "HTTP port of the private Game Growth service."
+    },
+    "backendToken": {
+      "label": "Database service token",
+      "description": "The shared GAME_GROWTH_BACKEND_TOKEN configured on the database service."
+    }
   }
 }

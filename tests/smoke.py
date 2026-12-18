@@ -14,6 +14,9 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("base_url")
 parser.add_argument("server_env", type=Path)
 parser.add_argument("--browser-state", type=Path)
+parser.add_argument("--backend-host", default="game-growth")
+parser.add_argument("--backend-port", type=int, default=8081)
+parser.add_argument("--preconfigured", action="store_true")
 args = parser.parse_args()
 origin = args.base_url.rstrip("/")
 prefix = uuid.uuid4().hex[:8]
@@ -21,6 +24,9 @@ account = next(line.removeprefix("CREATE_SUPERUSER=")
                for line in args.server_env.read_text().splitlines()
                if line.startswith("CREATE_SUPERUSER="))
 email, password = account.split(":", 1)
+backend_token = next(line.removeprefix("GAME_GROWTH_BACKEND_TOKEN=")
+                     for line in args.server_env.read_text().splitlines()
+                     if line.startswith("GAME_GROWTH_BACKEND_TOKEN="))
 cookie_jar = http.cookiejar.CookieJar()
 signed_in = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cookie_jar))
 anonymous = urllib.request.build_opener()
@@ -46,12 +52,31 @@ request("POST", "/auth/login", 200, {"email": email, "password": password})
 root = Path(__file__).resolve().parents[1]
 version = json.loads((root / "package.json").read_text())["version"]
 bundle = root / f"dist/game-growth-{version}.rtp"
-request("POST", "/api/settings/plugins", 201, bundle.read_bytes())
+if args.preconfigured:
+    plugins, _ = request("GET", "/api/plugins", 200)
+    installed = next(plugin for plugin in plugins if plugin["id"] == "game-growth")
+    assert installed["version"] == version
+else:
+    request("POST", "/api/settings/plugins", 201, bundle.read_bytes())
 project, _ = request("POST", "/api/projects", 201, {"name": "Growth QA " + prefix, "platform": "godot"})
 other, _ = request("POST", "/api/projects", 201, {"name": "Growth QA isolated " + prefix})
 request("PUT", "/api/settings/plugins/game-growth", 200, {"allProjects": False, "projects": [project["id"], other["id"]]})
 base = f"/api/projects/{project['id']}/plugins/game-growth"
 other_base = f"/api/projects/{other['id']}/plugins/game-growth"
+if args.preconfigured:
+    configured, _ = request("GET", "/api/settings/plugins/game-growth/settings", 200)
+    assert configured["resolved"]["backendHost"] == args.backend_host
+    assert configured["resolved"]["backendPort"] == args.backend_port
+else:
+    # Required settings prevent requests from reaching an unconfigured service.
+    request("GET", base + "/report", 503)
+    configured, _ = request("PUT", "/api/settings/plugins/game-growth/settings", 200, {
+        "backendHost": args.backend_host,
+        "backendPort": args.backend_port,
+        "backendToken": backend_token,
+    })
+assert configured["secrets"]["backendToken"]
+assert backend_token not in json.dumps(configured)
 key = project["dsn"].split("://", 1)[1].split("@", 1)[0]
 key_headers = {"X-Rustrak-Key": key}
 day = int(time.time()) // 86400 * 86400
@@ -355,6 +380,57 @@ other_key = other["dsn"].split("://", 1)[1].split("@", 1)[0]
 assert request("POST", other_base + "/events/receipts", 200, lookup, actor=False,
                headers={"X-Rustrak-Key": other_key})[0] == []
 
+# MCP reuses the same permission-protected SQL route as dashboard widgets.
+if args.preconfigured:
+    mcp_settings, _ = request("GET", "/api/settings/mcp", 200)
+    assert mcp_settings["enabled"]
+else:
+    request("PUT", "/api/settings/mcp", 200, {"enabled": True})
+mcp_token, _ = request("POST", "/api/tokens", 201, {
+    "description": "Game Growth MCP smoke test",
+    "permissions": [],
+    "plugin_permissions": [{"resource": "game-growth:analytics", "action": "read"}],
+    "project_ids": [project["id"]],
+})
+
+def mcp(method, params):
+    headers = {
+        "Authorization": f"Bearer {mcp_token['token']}",
+        "Accept": "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2026-07-28",
+        "Mcp-Method": method,
+    }
+    if method == "tools/call":
+        headers["Mcp-Name"] = params["name"]
+    params = params | {"_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {"name": "game-growth-smoke", "version": "1.0"},
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }}
+    result, _ = request("POST", "/mcp", 200, {
+        "jsonrpc": "2.0", "id": 1, "method": method, "params": params,
+    }, actor=False, headers=headers)
+    return result["result"]
+
+tool = next(tool for tool in mcp("tools/list", {})["tools"]
+            if tool["name"] == "plugin_game-growth__query")
+assert tool["inputSchema"]["properties"]["project_id"]["type"] == "integer"
+assert tool["annotations"]["readOnlyHint"]
+
+def mcp_query(project_id, statement):
+    return mcp("tools/call", {"name": tool["name"], "arguments": {
+        "project_id": project_id, "sql": statement,
+    }})
+
+statement = "SELECT count(*) AS n FROM events"
+result = mcp_query(project["id"], statement)
+assert not result.get("isError"), result
+assert json.loads(result["content"][0]["text"]) == sql(statement)
+assert mcp_query(other["id"], statement)["isError"]
+assert mcp_query(2147483647, statement)["isError"]
+assert mcp_query(project["id"], "DELETE FROM public.logs")["isError"]
+request("DELETE", f"/api/tokens/{mcp_token['id']}", 204)
+
 if args.browser_state:
     args.browser_state.touch(mode=0o600)
     args.browser_state.write_text(json.dumps({
@@ -362,4 +438,4 @@ if args.browser_state:
         "project": project["id"],
         "cookies": [{"name": c.name, "value": c.value, "url": origin} for c in cookie_jar],
     }))
-print("Rustrak smoke test passed: event receipts, attribution, retention, deduplication, CORS, finance, filters, SQL widgets, landing and gameplay logs, project isolation, config and experiments.")
+print("Rustrak smoke test passed: event receipts, attribution, retention, deduplication, CORS, finance, filters, SQL widgets, landing and gameplay logs, project isolation, config, experiments and MCP.")
