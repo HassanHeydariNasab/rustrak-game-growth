@@ -50,7 +50,7 @@ export default function SqlEditor({ initial, save, cancel }: {
         value={draft.sql} onChange={event => change({ sql: event.target.value })} />
       </label>
       <div className="gg-sql-editor">
-        <p>Query <code>events</code> for landing and gameplay logs or <code>gameplay</code> for deduplicated game events. Change <code>'UTC'</code> in a preset to use a different time zone for its day or hour groups.</p>
+        <p>Query <code>events</code> for deduplicated landing and game events. Filter by <code>event_source</code> to select either type. Change <code>'UTC'</code> in a preset to use a different time zone for its day or hour groups.</p>
         <details onToggle={event => setShowFields(event.currentTarget.open)}>
           <summary>Log attributes</summary>
           <p>Read an attribute with <code>attributes -&gt; 'utm_source' -&gt;&gt; 'value'</code>.</p>

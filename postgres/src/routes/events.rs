@@ -22,7 +22,7 @@ pub(crate) fn receipts(ctx: &Ctx, Json(input): Json<ReceiptRequest>) -> Result<J
     // Only acknowledge IDs the caller supplied. No log contents leave this route.
     let received = ctx.db().scalar(
         "SELECT coalesce(json_agg(DISTINCT event_id), '[]'::json) AS received
-         FROM session_receipts WHERE project_id = ?1 AND platform = ?2 AND player_id = ?3
+         FROM event_receipts WHERE project_id = ?1 AND platform = ?2 AND player_id = ?3
            AND event_id = ANY(string_to_array(?4, ','))",
         params![
             ctx.project()?,

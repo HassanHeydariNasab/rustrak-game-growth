@@ -14,7 +14,6 @@ use sqlparser::{
 
 use rustrak_plugin::prelude::*;
 
-const SOURCES: &str = include_str!("../../../queries/widget-sources.sql");
 const MAX_SQL: usize = 12_000;
 
 #[derive(Deserialize)]
@@ -67,7 +66,7 @@ pub(crate) fn fields(ctx: &Ctx) -> Result<Json<Vec<Field>>> {
 }
 
 pub(crate) fn execute(ctx: &Ctx, query: &str) -> Result<Json<Value>> {
-    ctx.widget_sql(&format!("{SOURCES}\n{query}")).map(Json)
+    ctx.widget_sql(query).map(Json)
 }
 
 fn name(object: &ObjectName) -> Option<String> {
@@ -127,12 +126,12 @@ pub(crate) fn validate_sql(sql: &str) -> Result<String> {
         return Err(Error::BadRequest("Enter one SELECT query".into()));
     }
     let mut validator = Validator {
-        relations: HashSet::from(["events".into(), "gameplay".into()]),
+        relations: HashSet::from(["events".into()]),
     };
     if let ControlFlow::Break(reason) = query.visit(&mut validator) {
         return Err(Error::BadRequest(reason.into()));
     }
-    // Keep the user's SQL inside the scope for events and gameplay. Delimiters end
+    // Keep the user's SQL inside the scope for events. Delimiters end
     // the standalone statement and cannot appear inside the enclosing subquery.
     Ok(format!(
         "SELECT * FROM (\n{}\n) AS widget_query",
@@ -196,7 +195,7 @@ impl Visitor for Validator {
             }
             for cte in &with.cte_tables {
                 let alias = cte.alias.name.value.to_ascii_lowercase();
-                if alias.starts_with("pg_") || matches!(alias.as_str(), "events" | "gameplay") {
+                if alias.starts_with("pg_") || alias == "events" {
                     return ControlFlow::Break("Use a different CTE name");
                 }
                 self.relations.insert(alias);
@@ -216,7 +215,7 @@ impl Visitor for Validator {
         if name(relation).is_some_and(|name| self.relations.contains(&name)) {
             ControlFlow::Continue(())
         } else {
-            ControlFlow::Break("Query the events or gameplay dataset")
+            ControlFlow::Break("Query the events dataset")
         }
     }
 

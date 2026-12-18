@@ -185,7 +185,7 @@ def sql(statement, status=200, actor=True):
     return request("POST", base + "/widgets/sql", status, {"sql": statement}, actor=actor)[0]
 
 assert sql("SELECT count(*) AS views FROM events WHERE kind = 'landing_view'")["rows"] == [{"views": 1}]
-assert sql("""SELECT status, count(DISTINCT attempt_id) AS attempts FROM gameplay
+assert sql("""SELECT status, count(DISTINCT attempt_id) AS attempts FROM events
               WHERE kind = 'progression' AND attributes->'telemetry.match'->'value' = 'true'::jsonb
                 AND attempt_id IS NOT NULL
               GROUP BY status ORDER BY status""")["rows"] == [
@@ -193,16 +193,16 @@ assert sql("""SELECT status, count(DISTINCT attempt_id) AS attempts FROM gamepla
 ]
 match_fields = sql("""SELECT attributes->'modifiers'->'value' AS modifiers,
                              attributes->'custom_rules'->'value' AS custom_rules
-                      FROM gameplay WHERE event_id = 'match'""")
+                      FROM events WHERE event_id = 'match'""")
 assert match_fields["columns"] == [{"name": "modifiers", "type": "json"}, {"name": "custom_rules", "type": "json"}]
 assert match_fields["rows"] == [{"modifiers": ["bonus", "timed"], "custom_rules": {"rounds": 2}}]
-assert sql("SELECT count(*) AS sessions FROM gameplay WHERE kind = 'session_start'")["rows"] == [{"sessions": 5}]
-assert sql("SELECT sum(duration_s) AS play_seconds FROM gameplay WHERE kind = 'session_end' AND platform = 'web'")["rows"] == [{"play_seconds": 180}]
+assert sql("SELECT count(*) AS sessions FROM events WHERE event_source = 'gameplay' AND kind = 'session_start'")["rows"] == [{"sessions": 5}]
+assert sql("SELECT sum(duration_s) AS play_seconds FROM events WHERE event_source = 'gameplay' AND kind = 'session_end' AND platform = 'web'")["rows"] == [{"play_seconds": 180}]
 assert sql("""WITH date_range AS (
-    SELECT extract(epoch FROM now() - INTERVAL '7 days') AS start_at
+    SELECT now() - INTERVAL '7 days' AS start_at
 ), player_starts AS (
     SELECT platform, player_id, min(first_seen) AS first_seen
-    FROM gameplay WHERE kind = 'session_start' AND occurred_at >= (SELECT start_at FROM date_range)
+    FROM events WHERE event_source = 'gameplay' AND kind = 'session_start' AND occurred_at >= (SELECT start_at FROM date_range)
     GROUP BY 1, 2
 )
 SELECT count(*) AS active_players,
@@ -248,9 +248,9 @@ request("GET", base + "/widgets/fields", 401, actor=False)
 sql("SELECT count(*) AS n FROM events", 401, actor=False)
 for denied in (
     "SELECT * FROM public.logs",
-    "SELECT count(*) FROM game_growth.widget_events",
+    "SELECT count(*) FROM game_growth.events",
     "SELECT * FROM pg_roles",
-    "SELECT set_config('game_growth.widget_project', '2', true)",
+    "SELECT set_config('game_growth.project_id', '2', true)",
     "SELECT pg_sleep(10)",
     "SELECT $1::text AS filter",
     "SELECT 1; SELECT 2",
@@ -319,8 +319,9 @@ batch = "\n".join(json.dumps(part) for part in (
 )).encode()
 request("POST", f"/api/{project['id']}/envelope/?sentry_key={key}&sentry_version=7",
         200, batch, actor=False, headers={"Content-Type": "text/plain;charset=UTF-8"})
-assert sql("SELECT count(*) AS n FROM gameplay WHERE player_id = 'sdk-player'")["rows"] == [{"n": 4}]
-assert sql("""SELECT first_seen, occurred_at FROM gameplay
+assert sql("SELECT count(*) AS n FROM events WHERE player_id = 'sdk-player'")["rows"] == [{"n": 4}]
+assert sql("SELECT extract(epoch FROM occurred_at)::bigint AS start_at FROM events WHERE event_id = 'sdk-tutorial_start'")["rows"] == [{"start_at": day - 3600}]
+assert sql("""SELECT extract(epoch FROM first_seen)::bigint AS first_seen, extract(epoch FROM occurred_at)::bigint AS occurred_at FROM events
               WHERE event_id = 'sdk-session_start'""")["rows"] == [
     {"first_seen": day - 3700, "occurred_at": day - 3700}
 ]
@@ -332,22 +333,26 @@ collect(event("organic", "landing_view", 0, 0, **{"marketing.referrer": "example
         event_source="landing")
 assert sql("SELECT source FROM events WHERE referrer = 'example.org'")["rows"] == [{"source": "example.org"}]
 
-# The public receipt lookup only confirms supplied session event IDs from one player.
-receipt_path = base + "/sessions/receipts"
+# The public receipt lookup confirms supplied event IDs from one player.
+receipt_path = base + "/events/receipts"
 lookup = {"platform": "android", "player_id": "sdk-player",
           "event_ids": ["sdk-session_end", "sdk-tutorial_start", "missing"]}
 def receipts(data, expected=200):
     return request("POST", receipt_path, expected, data, actor=False, headers=key_headers)[0]
 
-assert receipts(lookup) == ["sdk-session_end"]
+assert set(receipts(lookup)) == {"sdk-session_end", "sdk-tutorial_start"}
+assert set(receipts(lookup | {"event_ids": ["sdk-session_end", "sdk-session_end", "sdk-tutorial_start"]})) == {"sdk-session_end", "sdk-tutorial_start"}
+assert set(request("POST", base + "/sessions/receipts", 200, lookup, actor=False, headers=key_headers)[0]) == set(receipts(lookup))
 assert receipts(lookup | {"platform": "web"}) == []
 assert receipts(lookup | {"player_id": "player-1"}) == []
-assert receipts({"platform": "web", "player_id": "player-1", "event_ids": ["initial"]}) == ["initial"]
+assert set(receipts({"platform": "web", "player_id": "player-1", "event_ids": ["initial", "match", "landing-view"]})) == {"initial", "match", "landing-view"}
 receipts(lookup | {"event_ids": ["sdk-session_end,missing"]}, 400)
 receipts(lookup | {"event_ids": ["missing"] * 33}, 400)
+receipts(lookup | {"event_ids": []}, 400)
+assert receipts(lookup | {"event_ids": ["missing"] * 32}) == []
 request("POST", receipt_path, 401, lookup, actor=False)
 other_key = other["dsn"].split("://", 1)[1].split("@", 1)[0]
-assert request("POST", other_base + "/sessions/receipts", 200, lookup, actor=False,
+assert request("POST", other_base + "/events/receipts", 200, lookup, actor=False,
                headers={"X-Rustrak-Key": other_key})[0] == []
 
 if args.browser_state:
@@ -357,4 +362,4 @@ if args.browser_state:
         "project": project["id"],
         "cookies": [{"name": c.name, "value": c.value, "url": origin} for c in cookie_jar],
     }))
-print("Rustrak smoke test passed: session receipts, attribution, retention, deduplication, CORS, finance, filters, SQL widgets, landing and gameplay logs, project isolation, config and experiments.")
+print("Rustrak smoke test passed: event receipts, attribution, retention, deduplication, CORS, finance, filters, SQL widgets, landing and gameplay logs, project isolation, config and experiments.")

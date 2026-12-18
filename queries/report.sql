@@ -7,19 +7,19 @@ days(day) AS (
   SELECT start_at FROM scope
   UNION ALL SELECT day + 86400 FROM days, scope WHERE day + 86400 < end_at
 ),
-events AS MATERIALIZED (
-  SELECT g.platform, g.player_id, g.kind, g.occurred_at, g.duration_s, g.device, g.os,
+game_events AS MATERIALIZED (
+  SELECT g.platform, g.player_id, g.kind, floor(extract(epoch FROM g.occurred_at))::bigint AS occurred_at, g.duration_s, g.device, g.os,
     g.browser, g.build, g.category, g.status,
     (g.attributes->'telemetry.match'->'value' = 'true'::jsonb) AS is_match
-  FROM scope s JOIN gameplay g ON g.project_id = s.project
+  FROM scope s JOIN events g ON g.project_id = s.project
   LEFT JOIN acquisition a ON g.project_id = a.project_id AND g.platform = a.platform AND g.player_id = a.player_id
-  WHERE g.occurred_at >= s.start_at AND g.occurred_at < s.end_at
+  WHERE g.event_source = 'gameplay' AND g.occurred_at >= to_timestamp(s.start_at) AND g.occurred_at < to_timestamp(s.end_at)
     AND (s.platform IS NULL OR g.platform = s.platform)
     AND (s.source IS NULL OR (coalesce(a.source,'') = s.source AND COALESCE(a.campaign,'') = s.campaign))
 ),
 completed_matches AS (
   SELECT platform, player_id, occurred_at
-  FROM events WHERE kind = 'progression' AND status = 'COMPLETE' AND is_match
+  FROM game_events WHERE kind = 'progression' AND status = 'COMPLETE' AND is_match
 ),
 new_players AS MATERIALIZED (
   SELECT a.*, a.first_seen / 86400 * 86400 AS day
@@ -30,7 +30,7 @@ new_players AS MATERIALIZED (
 ),
 active_by_day AS MATERIALIZED (
   SELECT platform, player_id, occurred_at / 86400 * 86400 AS day, count(*) AS sessions
-  FROM events WHERE kind = 'session_start' GROUP BY platform, player_id, day
+  FROM game_events WHERE kind = 'session_start' GROUP BY platform, player_id, day
 ),
 retained AS MATERIALIZED (
   SELECT n.day, n.source, n.campaign,
@@ -82,9 +82,9 @@ SELECT json_build_object(
   'today', (SELECT today FROM scope),
   'active', (SELECT count(*) FROM (SELECT platform, player_id FROM active_by_day GROUP BY platform, player_id)),
   'new_players', (SELECT count(*) FROM new_players),
-  'sessions', (SELECT count(*) FROM events WHERE kind = 'session_start'),
-  'ended_sessions', (SELECT count(*) FROM events WHERE kind = 'session_end'),
-  'play_seconds', (SELECT coalesce(sum(duration_s),0) FROM events WHERE kind = 'session_end'),
+  'sessions', (SELECT count(*) FROM game_events WHERE kind = 'session_start'),
+  'ended_sessions', (SELECT count(*) FROM game_events WHERE kind = 'session_end'),
+  'play_seconds', (SELECT coalesce(sum(duration_s),0) FROM game_events WHERE kind = 'session_end'),
   'match_players', (SELECT count(*) FROM (SELECT platform, player_id FROM completed_matches GROUP BY platform, player_id)),
   'matches', (SELECT count(*) FROM completed_matches),
   'd1', (SELECT avg(d1::integer) FROM retained),
@@ -116,7 +116,7 @@ SELECT json_build_object(
     'platform',platform,'device',device,'os',os,'browser',browser,'build',build,'players',players,'sessions',sessions
   )) FROM (
     SELECT platform,device,os,browser,build,count(DISTINCT player_id) AS players,count(*) AS sessions
-    FROM events WHERE kind = 'session_start' GROUP BY platform,device,os,browser,build
+    FROM game_events WHERE kind = 'session_start' GROUP BY platform,device,os,browser,build
     ORDER BY players DESC, sessions DESC, platform, device, os, browser, build LIMIT 50
   )), '[]'::json),
   'levels', coalesce((SELECT json_agg(json_build_object(
@@ -124,7 +124,7 @@ SELECT json_build_object(
   )) FROM (
     SELECT category AS level, count(*) FILTER (WHERE status = 'START') AS started,
       count(*) FILTER (WHERE status = 'COMPLETE') AS completed, count(*) FILTER (WHERE status = 'FAIL') AS failed
-    FROM events WHERE kind = 'progression' AND category <> '' AND status IS NOT NULL
+    FROM game_events WHERE kind = 'progression' AND category <> '' AND status IS NOT NULL
     GROUP BY category ORDER BY started DESC, category LIMIT 50
   )), '[]'::json),
   'finance', (SELECT json_build_object(

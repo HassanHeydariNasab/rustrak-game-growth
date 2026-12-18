@@ -3,21 +3,19 @@ export type SqlDraft = { title: string; sql: string; display: keyof typeof displ
 export type SqlWidget = SqlDraft & { id: string };
 
 const recentEvents = "occurred_at >= now() - INTERVAL '30 days'";
-const gameplayStart = "ceil(extract(epoch FROM now() - INTERVAL '30 days'))::bigint";
-const recentGameplay = `occurred_at >= ${gameplayStart}`;
 
 function playersOverTime(interval: 'day' | 'hour') {
   return `WITH player_starts AS (
-  SELECT date_trunc('${interval}', to_timestamp(occurred_at), time_zone) AS period,
+  SELECT date_trunc('${interval}', occurred_at, time_zone) AS period,
     time_zone, platform, player_id, min(first_seen) AS first_seen
-  FROM gameplay
+  FROM events
   CROSS JOIN (SELECT 'UTC' AS time_zone) AS settings
-  WHERE kind = 'session_start' AND ${recentGameplay}
+  WHERE event_source = 'gameplay' AND kind = 'session_start' AND ${recentEvents}
   GROUP BY 1, 2, 3, 4
 )
 SELECT ${interval === 'day' ? '(period AT TIME ZONE time_zone)::date AS period' : 'period'}, count(*) AS active_players,
-  count(*) FILTER (WHERE first_seen >= extract(epoch FROM period)) AS new_players,
-  count(*) FILTER (WHERE first_seen < extract(epoch FROM period)) AS returning_players
+  count(*) FILTER (WHERE first_seen >= period) AS new_players,
+  count(*) FILTER (WHERE first_seen < period) AS returning_players
 FROM player_starts
 GROUP BY player_starts.period, time_zone
 ORDER BY period`;
@@ -93,11 +91,11 @@ LIMIT 50`,
   playerTotals: {
     title: 'Active, new and returning player totals', display: 'table',
     sql: `WITH date_range AS (
-  SELECT ${gameplayStart} AS start_at
+  SELECT now() - INTERVAL '30 days' AS start_at
 ), player_starts AS (
   SELECT platform, player_id, min(first_seen) AS first_seen
-  FROM gameplay
-  WHERE kind = 'session_start'
+  FROM events
+  WHERE event_source = 'gameplay' AND kind = 'session_start'
     AND occurred_at >= (SELECT start_at FROM date_range)
   GROUP BY 1, 2
 )
@@ -108,47 +106,47 @@ FROM player_starts CROSS JOIN date_range`,
   },
   sessions: {
     title: 'Sessions by day', display: 'line',
-    sql: `SELECT (to_timestamp(occurred_at) AT TIME ZONE 'UTC')::date AS day,
+    sql: `SELECT (occurred_at AT TIME ZONE 'UTC')::date AS day,
   count(*) AS sessions
-FROM gameplay
-WHERE kind = 'session_start' AND ${recentGameplay}
+FROM events
+WHERE event_source = 'gameplay' AND kind = 'session_start' AND ${recentEvents}
 GROUP BY 1
 ORDER BY 1`,
   },
   totalPlaytime: {
     title: 'Total playtime in seconds', display: 'metric',
     sql: `SELECT coalesce(sum(duration_s), 0) AS play_seconds
-FROM gameplay
-WHERE kind = 'session_end' AND ${recentGameplay}`,
+FROM events
+WHERE event_source = 'gameplay' AND kind = 'session_end' AND ${recentEvents}`,
   },
   playtimeByDay: {
     title: 'Playtime by day', display: 'line',
-    sql: `SELECT (to_timestamp(occurred_at) AT TIME ZONE 'UTC')::date AS day, sum(duration_s) AS play_seconds
-FROM gameplay
-WHERE kind = 'session_end' AND ${recentGameplay}
+    sql: `SELECT (occurred_at AT TIME ZONE 'UTC')::date AS day, sum(duration_s) AS play_seconds
+FROM events
+WHERE event_source = 'gameplay' AND kind = 'session_end' AND ${recentEvents}
 GROUP BY 1
 ORDER BY 1`,
   },
   playerActivity: {
     title: 'Player activity', display: 'table',
     sql: `WITH date_range AS (
-  SELECT ${gameplayStart} AS start_at
+  SELECT now() - INTERVAL '30 days' AS start_at
 ), activity AS (
   SELECT player_id, platform, count(*) FILTER (WHERE kind = 'session_start') AS sessions,
     coalesce(sum(duration_s) FILTER (WHERE kind = 'session_end'), 0) AS play_seconds,
     min(first_seen) AS first_seen
-  FROM gameplay
-  WHERE kind IN ('session_start', 'session_end')
+  FROM events
+  WHERE event_source = 'gameplay' AND kind IN ('session_start', 'session_end')
     AND occurred_at >= (SELECT start_at FROM date_range)
   GROUP BY 1, 2
 ), latest AS (
   SELECT DISTINCT ON (player_id, platform) player_id, platform, device, country, language, os, browser, build
-  FROM gameplay
-  WHERE kind = 'session_start'
+  FROM events
+  WHERE event_source = 'gameplay' AND kind = 'session_start'
     AND occurred_at >= (SELECT start_at FROM date_range)
   ORDER BY player_id, platform, occurred_at DESC, event_id DESC
 )
-SELECT player_id, platform, sessions, play_seconds, to_timestamp(first_seen) AS first_seen,
+SELECT player_id, platform, sessions, play_seconds, first_seen,
   device, country, language, os, browser, build
 FROM activity
 LEFT JOIN latest USING (player_id, platform)
@@ -158,8 +156,8 @@ ORDER BY sessions DESC, player_id, platform`,
     title: 'Active players by device, country and language', display: 'table',
     sql: `WITH latest AS (
   SELECT DISTINCT ON (player_id, platform) player_id, platform, device, country, language
-  FROM gameplay
-  WHERE kind = 'session_start' AND ${recentGameplay}
+  FROM events
+  WHERE event_source = 'gameplay' AND kind = 'session_start' AND ${recentEvents}
   ORDER BY player_id, platform, occurred_at DESC, event_id DESC
 )
 SELECT coalesce(nullif(device, ''), 'Unknown') AS device,
@@ -176,10 +174,10 @@ ORDER BY active_players DESC, device, country, language`,
   count(DISTINCT attempt_id) FILTER (WHERE status = 'START') AS started,
   count(DISTINCT attempt_id) FILTER (WHERE status = 'COMPLETE') AS completed,
   count(DISTINCT attempt_id) FILTER (WHERE status = 'FAIL') AS abandoned
-FROM gameplay
-WHERE kind = 'progression'
+FROM events
+WHERE event_source = 'gameplay' AND kind = 'progression'
   AND (attributes->'telemetry.match'->'value' = 'true'::jsonb)
-  AND ${recentGameplay}
+  AND ${recentEvents}
 GROUP BY 1
 ORDER BY started DESC
 LIMIT 20`,
@@ -187,8 +185,8 @@ LIMIT 20`,
   playtime: {
     title: 'Average playtime by platform', display: 'bar',
     sql: `SELECT platform, round(avg(duration_s), 1) AS average_seconds
-FROM gameplay
-WHERE kind = 'session_end' AND ${recentGameplay}
+FROM events
+WHERE event_source = 'gameplay' AND kind = 'session_end' AND ${recentEvents}
 GROUP BY 1
 ORDER BY 1`,
   },

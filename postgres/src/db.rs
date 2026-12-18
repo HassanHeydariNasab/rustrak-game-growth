@@ -49,11 +49,11 @@ impl Ctx {
              SET LOCAL lock_timeout = '1s';
              SET LOCAL timezone = 'UTC';
              SET LOCAL standard_conforming_strings = on;
-             SET LOCAL search_path = pg_catalog;
-             SET LOCAL ROLE game_growth_widget;",
+             SET LOCAL search_path = pg_catalog, game_growth;
+             SET LOCAL ROLE game_growth_reader;",
         )?;
         transaction.query_one(
-            "SELECT set_config('game_growth.widget_project', $1, true)",
+            "SELECT set_config('game_growth.project_id', $1, true)",
             &[&project],
         )?;
         let statement = transaction.prepare(sql).map_err(widget_error)?;

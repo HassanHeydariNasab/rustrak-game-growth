@@ -164,6 +164,7 @@ pub static ROUTES: &[Route] = &[
     get!("/widgets/fields", widget_sql::fields),
     post!("/widgets/sql", Analytics, widget_sql::run),
     post!("/finance", Finance, events::record_finance),
+    post!("/events/receipts", Public, events::receipts),
     post!("/sessions/receipts", Public, events::receipts),
     post!("/config/evaluate", Public, controls::evaluate),
     post!("/config/preview", Analytics, controls::preview),
@@ -247,9 +248,9 @@ impl Backend {
         }
         let ready: bool = client
             .query_one(
-                "SELECT to_regclass('game_growth.session_receipts') IS NOT NULL
+                "SELECT to_regclass('game_growth.event_receipts') IS NOT NULL
                 AND EXISTS (SELECT FROM pg_catalog.pg_attribute
-                    WHERE attrelid = to_regclass('game_growth.widget_events')
+                    WHERE attrelid = to_regclass('game_growth.events')
                       AND attname = 'installer' AND NOT attisdropped)",
                 &[],
             )?
