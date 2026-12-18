@@ -6,7 +6,9 @@ Game Growth is a project-scoped analytics plugin for the PostgreSQL build of Rus
 
 Game Growth uses ordinary Rustrak WASM plugin routes. Rustrak authenticates each request and enforces project activation and permissions. The plugin forwards authorized requests to the private Game Growth HTTP service, which queries the same PostgreSQL database with the dedicated `game_growth` role. The temporary Rustrak fork adds MCP tool registration.
 
-Run the [Compose stack](deploy/rustrak.postgres.compose.yaml) from this repository checkout with Docker Compose and BuildKit:
+The [Compose stack](deploy/rustrak.postgres.compose.yaml) can be pasted directly into Dokploy's raw Compose source, or run with Docker Compose and BuildKit. All build contexts are pinned public Git URLs and the database schema is bundled into the schema-initializer image; no checked-out source files or mounts are required.
+
+For a local deployment from a repository checkout:
 
 ```bash
 test -f deploy/.env || cp deploy/.env.example deploy/.env
@@ -16,9 +18,11 @@ docker compose --env-file deploy/.env -f deploy/rustrak.postgres.compose.yaml up
 
 Set `PUBLIC_URL`, your database passwords, `SESSION_SECRET_KEY`, and `GAME_GROWTH_BACKEND_TOKEN` in the environment file. Generate independent 64-character hexadecimal tokens with `openssl rand -hex 32`. For a fresh instance, set `CREATE_SUPERUSER` to the first dashboard owner's credentials and generate `RUSTRAK_BOOTSTRAP_TOKEN` with `openssl rand -hex 20`. For an existing instance with API tokens, use a valid unscoped owner API token as `RUSTRAK_BOOTSTRAP_TOKEN`. The deployment installer needs that permission to install and configure the plugin.
 
+In Dokploy, paste the complete Compose YAML under **Docker raw**, set the environment variables from [the template](deploy/.env.example), and deploy. When releasing a new Game Growth version, update the `x-game-growth-source` commit and the Game Growth image tags in Compose.
+
 Compose:
 
-- Builds Rustrak from the pinned MCP-only commit in [the temporary fork](https://github.com/HassanHeydariNasab/rustrak/tree/codex/plugin-mcp-tools), including its dashboard.
+- Builds Rustrak from the pinned MCP-only commit in [the temporary fork](https://github.com/HassanHeydariNasab/rustrak/tree/codex/plugin-mcp-tools), including its dashboard. Builds the Game Growth images and Dockerfiles from the pinned public Game Growth repository commit.
 - Provisions missing database roles and the `rustrak_core` database, then starts Rustrak and waits for its migrations.
 - Initializes [the Game Growth schema](postgres/logs-schema.sql) if missing, and starts the private Game Growth PostgreSQL service.
 - Builds, installs or upgrades, and configures the bundled Game Growth plugin, then enables MCP. Existing project activation choices are preserved.
