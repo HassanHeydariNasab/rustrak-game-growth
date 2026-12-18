@@ -1,5 +1,5 @@
 x-postgres-image: &postgres-image postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
-x-game-growth-source: &game-growth-source https://github.com/HassanHeydariNasab/rustrak-game-growth.git#a2ecf1791f5306b26ca7ccea8da43074f985052c
+x-game-growth-source: &game-growth-source https://github.com/HassanHeydariNasab/rustrak-game-growth.git
 
 services:
   postgres:
@@ -52,7 +52,7 @@ services:
       context: *game-growth-source
       dockerfile: deploy/Dockerfile.rustrak
       additional_contexts:
-        rustrak-src: https://github.com/HassanHeydariNasab/rustrak.git#8092f4b67784f92ec9d67cf41bc1de9da4e573af
+        rustrak-src: https://github.com/HassanHeydariNasab/rustrak.git
     pull_policy: build
     restart: unless-stopped
     environment:
