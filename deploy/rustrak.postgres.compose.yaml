@@ -47,13 +47,7 @@ services:
         condition: service_healthy
 
   rustrak:
-    image: rustrak-upstream:main
-    build:
-      context: *game-growth-source
-      dockerfile: deploy/Dockerfile.rustrak
-      additional_contexts:
-        rustrak-src: https://github.com/rustrak/rustrak.git#main
-    pull_policy: build
+    image: rustrak/rustrak-server:v0.40.2-postgres
     restart: unless-stopped
     environment:
       PUBLIC_URL: ${PUBLIC_URL:?Set the HTTPS URL for Rustrak}
