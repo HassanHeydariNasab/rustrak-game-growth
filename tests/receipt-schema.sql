@@ -53,3 +53,14 @@ DO $$ BEGIN
     ASSERT (SELECT count(*) FROM game_growth.events WHERE kind = 'web_ready') = 1;
 END $$;
 ROLLBACK;
+
+-- The schema initializer is repeatable and preserves existing acquisitions.
+\ir ../postgres/logs-schema.sql
+DO $$ BEGIN
+    ASSERT EXISTS (SELECT FROM game_growth.acquisition WHERE project_id=1 AND platform='web' AND player_id='player');
+    ASSERT game_growth.supported_platform('editor') AND game_growth.supported_platform('ios')
+        AND game_growth.supported_platform('windows') AND game_growth.supported_platform('macos')
+        AND game_growth.supported_platform('linux') AND game_growth.supported_platform('bsd')
+        AND game_growth.supported_platform('visionos');
+    ASSERT NOT game_growth.supported_platform('unsupported');
+END $$;

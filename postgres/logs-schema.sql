@@ -6,17 +6,22 @@ BEGIN
     EXECUTE format('GRANT CONNECT ON DATABASE %I TO game_growth', current_database());
 END;
 $$;
-CREATE SCHEMA game_growth AUTHORIZATION game_growth;
+CREATE SCHEMA IF NOT EXISTS game_growth AUTHORIZATION game_growth;
 SET LOCAL search_path = game_growth, pg_catalog;
 
-CREATE FUNCTION unixepoch() RETURNS bigint LANGUAGE sql STABLE AS $$
+CREATE OR REPLACE FUNCTION supported_platform(platform text) RETURNS boolean
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+    SELECT platform IN ('android', 'web', 'editor', 'ios', 'windows', 'macos', 'linux', 'bsd', 'visionos')
+$$;
+
+CREATE OR REPLACE FUNCTION unixepoch() RETURNS bigint LANGUAGE sql STABLE AS $$
     SELECT floor(extract(epoch FROM statement_timestamp()))::bigint
 $$;
-CREATE FUNCTION utc_today() RETURNS bigint LANGUAGE sql STABLE AS $$
+CREATE OR REPLACE FUNCTION utc_today() RETURNS bigint LANGUAGE sql STABLE AS $$
     SELECT unixepoch() / 86400 * 86400
 $$;
 
-CREATE TABLE acquisition (
+CREATE TABLE IF NOT EXISTS acquisition (
     project_id bigint NOT NULL,
     platform text NOT NULL,
     player_id text NOT NULL,
@@ -26,9 +31,9 @@ CREATE TABLE acquisition (
     campaign text NOT NULL,
     PRIMARY KEY (project_id, platform, player_id)
 );
-CREATE INDEX acquisition_window ON acquisition(project_id, first_seen);
+CREATE INDEX IF NOT EXISTS acquisition_window ON acquisition(project_id, first_seen);
 
-CREATE TABLE finance (
+CREATE TABLE IF NOT EXISTS finance (
     project_id bigint NOT NULL,
     record_id text NOT NULL,
     platform text NOT NULL,
@@ -42,10 +47,10 @@ CREATE TABLE finance (
     micros bigint NOT NULL,
     PRIMARY KEY (project_id, record_id)
 );
-CREATE INDEX finance_window ON finance(project_id, currency, occurred_at);
-CREATE INDEX finance_retention ON finance(created_at);
+CREATE INDEX IF NOT EXISTS finance_window ON finance(project_id, currency, occurred_at);
+CREATE INDEX IF NOT EXISTS finance_retention ON finance(created_at);
 
-CREATE TABLE config_revisions (
+CREATE TABLE IF NOT EXISTS config_revisions (
     project_id bigint NOT NULL,
     revision bigint NOT NULL,
     document text NOT NULL,
@@ -53,7 +58,7 @@ CREATE TABLE config_revisions (
     published_at bigint NOT NULL DEFAULT unixepoch(),
     PRIMARY KEY (project_id, revision)
 );
-CREATE TABLE experiments (
+CREATE TABLE IF NOT EXISTS experiments (
     project_id bigint NOT NULL,
     experiment_key text NOT NULL,
     parameter text NOT NULL,
@@ -67,9 +72,9 @@ CREATE TABLE experiments (
     ended_at bigint,
     PRIMARY KEY (project_id, experiment_key)
 );
-CREATE UNIQUE INDEX experiments_open_parameter ON experiments(project_id, parameter) WHERE state <> 'ended';
+CREATE UNIQUE INDEX IF NOT EXISTS experiments_open_parameter ON experiments(project_id, parameter) WHERE state <> 'ended';
 
-CREATE TABLE experiment_exposures (
+CREATE TABLE IF NOT EXISTS experiment_exposures (
     project_id bigint NOT NULL,
     experiment_key text NOT NULL,
     platform text NOT NULL,
@@ -79,15 +84,15 @@ CREATE TABLE experiment_exposures (
     PRIMARY KEY (project_id, experiment_key, platform, player_id),
     FOREIGN KEY (project_id, experiment_key) REFERENCES experiments(project_id, experiment_key)
 );
-CREATE INDEX experiment_exposure_retention ON experiment_exposures(created_at);
+CREATE INDEX IF NOT EXISTS experiment_exposure_retention ON experiment_exposures(created_at);
 
-CREATE INDEX game_growth_logs_event ON public.logs (
+CREATE INDEX IF NOT EXISTS game_growth_logs_event ON public.logs (
     project_id, (attributes->'event_id'->>'value'), ingested_at, id
 ) WHERE attributes->'telemetry.source'->>'value' IN ('landing', 'gameplay');
 
 -- Look up a bounded set of event IDs against the log index without running
 -- the full gameplay report or granting the service access to public.logs.
-CREATE VIEW event_receipts AS
+CREATE OR REPLACE VIEW event_receipts AS
 SELECT project_id, attributes->'platform'->>'value' AS platform,
        attributes->'player_id'->>'value' AS player_id,
        attributes->'event_id'->>'value' AS event_id
@@ -96,7 +101,7 @@ WHERE attributes->'telemetry.source'->>'value' IN ('landing', 'gameplay');
 GRANT SELECT ON event_receipts TO game_growth;
 
 -- Any queued event may be submitted on a later launch.
-CREATE FUNCTION event_time(logged timestamptz, fields jsonb)
+CREATE OR REPLACE FUNCTION event_time(logged timestamptz, fields jsonb)
 RETURNS timestamptz LANGUAGE sql STABLE AS $$
     SELECT CASE WHEN fields->'telemetry.source'->>'value' IN ('landing', 'gameplay') AND fields->'occurred_at'->>'value' ~ '^[0-9]{10}$'
         THEN greatest(logged - interval '720 hours',
@@ -106,14 +111,14 @@ $$;
 
 -- Keep first touch after Rustrak expires the underlying log. Only the
 -- acquisition fact is written here, and the trigger ignores other logs.
-CREATE FUNCTION capture_first_session() RETURNS trigger
+CREATE OR REPLACE FUNCTION capture_first_session() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, game_growth AS $$
 DECLARE
     platform_value text := NEW.attributes->'platform'->>'value';
     player_value text := NEW.attributes->'player_id'->>'value';
     event_value text := NEW.attributes->'event_id'->>'value';
 BEGIN
-    IF platform_value IN ('web', 'android')
+    IF supported_platform(platform_value)
         AND player_value ~ '^[A-Za-z0-9_:.-]{1,96}$'
         AND event_value ~ '^[A-Za-z0-9_:.-]{1,96}$'
         AND (NEW.attributes->'session_id'->>'value') ~ '^[A-Za-z0-9_:.-]{1,96}$' THEN
@@ -129,7 +134,7 @@ BEGIN
     RETURN NULL;
 END;
 $$;
-CREATE TRIGGER game_growth_first_session AFTER INSERT ON public.logs FOR EACH ROW
+CREATE OR REPLACE TRIGGER game_growth_first_session AFTER INSERT ON public.logs FOR EACH ROW
     WHEN (NEW.body = 'session_start' AND NEW.attributes->'telemetry.source'->>'value' = 'gameplay')
     EXECUTE FUNCTION capture_first_session();
 
@@ -137,13 +142,17 @@ GRANT USAGE ON SCHEMA game_growth TO game_growth;
 GRANT SELECT ON acquisition TO game_growth;
 GRANT SELECT, INSERT, UPDATE, DELETE ON finance, config_revisions, experiments, experiment_exposures TO game_growth;
 
-CREATE ROLE game_growth_reader NOLOGIN;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'game_growth_reader') THEN
+        CREATE ROLE game_growth_reader NOLOGIN;
+    END IF;
+END $$;
 GRANT game_growth_reader TO game_growth;
 GRANT USAGE ON SCHEMA game_growth TO game_growth_reader;
 
 -- A single event dataset for reports and read-only project SQL.
 -- The restricted role can only see the project selected by the backend.
-CREATE VIEW events WITH (security_barrier = true) AS
+CREATE OR REPLACE VIEW events WITH (security_barrier = true) AS
 WITH candidates AS (
     SELECT project_id, id, body AS kind, ingested_at, attributes,
         attributes->'telemetry.source'->>'value' AS event_source,
@@ -165,7 +174,7 @@ WITH candidates AS (
        OR (event_id ~ '^[A-Za-z0-9_:.-]{1,96}$'
            AND player_id ~ '^[A-Za-z0-9_:.-]{1,96}$'
            AND session_id ~ '^[A-Za-z0-9_:.-]{1,96}$'
-           AND platform IN ('android', 'web'))
+           AND supported_platform(platform))
     ORDER BY project_id, event_source,
         CASE WHEN event_id ~ '^[A-Za-z0-9_:.-]{1,96}$' THEN 'event:' || event_id ELSE 'log:' || id::text END,
         ingested_at, id

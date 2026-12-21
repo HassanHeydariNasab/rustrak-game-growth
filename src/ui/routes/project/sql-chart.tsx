@@ -5,7 +5,7 @@ import {
 import { formatColumnLabel, formatSqlValue } from './sql-result-format';
 import type { Column, Result, ResultRow } from './sql-result';
 
-const palette = ['#0c795e', '#3565cb', '#ad5c1c', '#8a4db5', '#397c8c', '#af3a63'];
+const palette = Array.from({ length: 7 }, (_, index) => 'var(--chart-' + (index + 1) + ')');
 
 export default function ResultChart({ result, display }: { result: Result; display: 'line' | 'bar' }) {
   const [label, ...columns] = result.columns;
@@ -14,10 +14,10 @@ export default function ResultChart({ result, display }: { result: Result; displ
   const key = (column: Column) => (row: ResultRow) => row[column.name];
   const formatLabel = <Value,>(value: Value) => typeof value === 'string' ? formatSqlValue(value, label.type) : value;
   const axes = <>
-    <CartesianGrid strokeDasharray="3 3" stroke="var(--gg-border)" />
-    <XAxis dataKey={key(label)} tick={{ fill: 'var(--gg-muted)' }} tickFormatter={formatLabel} />
-    <YAxis tick={{ fill: 'var(--gg-muted)' }} />
-    <Tooltip labelFormatter={formatLabel} />
+    <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" />
+    <XAxis dataKey={key(label)} tick={{ fill: 'var(--fg-subtle)' }} tickFormatter={formatLabel} />
+    <YAxis tick={{ fill: 'var(--fg-subtle)' }} />
+    <Tooltip labelFormatter={formatLabel} contentStyle={{ backgroundColor: 'var(--surface-floating)', borderColor: 'var(--border)', color: 'var(--fg)', borderRadius: 'var(--radius-md)' }} itemStyle={{ color: 'var(--fg)' }} />
     {series.length > 1 && <Legend />}
   </>;
   return <div className="gg-sql-chart" aria-label={display === 'line' ? 'Query line chart' : 'Query bar chart'}>

@@ -1,3 +1,4 @@
+import { Button, Input } from '@rustrak/ui';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { usePluginApi } from '@rustrak/plugin/ui';
 import SqlResult from './sql-result';
@@ -32,7 +33,6 @@ export default function SqlEditor({ initial, save, cancel }: {
   }
 
   return <>
-    <header><h2>{initial ? 'Edit SQL widget' : 'Add a SQL widget'}</h2></header>
     <form className="gg-widget-form" onSubmit={submit}>
       {!initial && <label>Preset <select aria-label="Preset" value={preset} onChange={event => {
         const selected = event.target.value as keyof typeof sqlPresets;
@@ -42,7 +42,7 @@ export default function SqlEditor({ initial, save, cancel }: {
       }}>
         {Object.entries(sqlPresets).map(([id, item]) => <option key={id} value={id}>{item.title}</option>)}
       </select></label>}
-      <label>Title <input required maxLength={80} value={draft.title} onChange={event => change({ title: event.target.value })} /></label>
+      <label>Title <Input required maxLength={80} value={draft.title} onChange={event => change({ title: event.target.value })} /></label>
       <label>Display <select aria-label="Display" value={draft.display} onChange={event => change({ display: event.target.value as SqlDraft['display'] })}>
         {Object.entries(displays).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
       </select></label>
@@ -58,10 +58,10 @@ export default function SqlEditor({ initial, save, cancel }: {
         </details>
       </div>
       <div className="gg-widget-toolbar">
-        <button type="button" disabled={!draft.sql.trim()}
-          onClick={() => setPreview(previous => ({ widget: draft, attempt: (previous?.attempt ?? 0) + 1 }))}>Run query</button>
-        <button className="gg-primary" type="submit">{initial ? 'Save changes' : 'Add widget'}</button>
-        <button type="button" onClick={cancel}>Cancel</button>
+        <Button type="button" disabled={!draft.sql.trim()}
+          onClick={() => setPreview(previous => ({ widget: draft, attempt: (previous?.attempt ?? 0) + 1 }))}>Run query</Button>
+        <Button variant="primary" type="submit">{initial ? 'Save changes' : 'Add widget'}</Button>
+        <Button type="button" onClick={cancel}>Cancel</Button>
       </div>
     </form>
     {preview && <SqlResult widget={preview.widget} attempt={preview.attempt} />}

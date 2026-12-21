@@ -5,6 +5,7 @@ signal configuration_changed
 signal session_checkpoint(payload: Dictionary, active: bool)
 
 const SAVE_PATH := "user://game_growth.json"
+const TEST_SAVE_PATH := "user://game_growth_test.json"
 const CAMPAIGN_KEYS := ["utm_source", "utm_campaign", "utm_content", "utm_medium", "utm_term"]
 const QUEUE_LIMIT := 500
 const HISTORY_SECONDS := 30 * 86400
@@ -16,6 +17,7 @@ var web_session_end_delivery := false
 
 var _endpoint := ""
 var _context: Dictionary = {}
+var _save_path := SAVE_PATH
 var _config_request: HTTPRequest
 var _remote_values: Dictionary = {}
 var _assignments: Dictionary = {}
@@ -87,15 +89,15 @@ func _ready() -> void:
 
 ## Call after consent, then begin_session() once the player reaches the game.
 ## android_referrer is the decoded Play Install Referrer query string, if available.
-## player_id may be a server-issued opaque ID shared with your payment backend.
+## configured_player_id may be a server-issued opaque ID shared with your payment backend.
 ## country is an optional two-letter country code from your game or backend.
-func configure(dsn: String, build: String, android_referrer := "", player_id := "", country := "", context := {}) -> bool:
+func configure(dsn: String, build: String, android_referrer := "", configured_player_id := "", country := "", context := {}) -> bool:
 	if not _endpoint.is_empty():
 		return false
-	_web = OS.has_feature("web")
-	if not _web and OS.get_name() != "Android":
+	_platform = platform_name(OS.get_name(), OS.has_feature("editor"))
+	if _platform.is_empty():
 		return false
-	_platform = "web" if _web else "android"
+	_web = _platform == "web"
 	var parser := RegEx.create_from_string("^(https?)://([A-Fa-f0-9]{32})@([^/?#]+)((?:/[^?#]*)?)/([0-9]+)/?$")
 	var parsed := parser.search(dsn)
 	if parsed == null:
@@ -104,9 +106,10 @@ func configure(dsn: String, build: String, android_referrer := "", player_id := 
 	_endpoint = "%s://%s%s/api/projects/%s/plugins/game-growth" % [
 		parsed.get_string(1), parsed.get_string(3), parsed.get_string(4), parsed.get_string(5)
 	]
-	if not _web and Engine.has_singleton("JavaClassWrapper"):
+	if _platform == "android" and Engine.has_singleton("JavaClassWrapper"):
 		_android_sdk = Engine.get_singleton("JavaClassWrapper").wrap("io.sentry.Sentry")
 	_context = context.duplicate()
+	_save_path = TEST_SAVE_PATH if _context.get("sentry.environment") == "test" else SAVE_PATH
 	_build = _label(build)
 	_os = _label(OS.get_name() + " " + OS.get_version())
 	_device = "" if _web else _label(OS.get_model_name())
@@ -126,17 +129,17 @@ func configure(dsn: String, build: String, android_referrer := "", player_id := 
 		if family is String:
 			_browser = family
 	var interrupted := _load_state(_endpoint.sha256_text())
-	if _web and OS.has_feature("web") and player_id.is_empty():
+	if _web and OS.has_feature("web") and configured_player_id.is_empty():
 		# Persist the generated browser identity independently of asynchronous
 		# user:// filesystem synchronization, so the outbox can be recovered.
 		var stored_player = JavaScriptBridge.eval("try { localStorage.getItem(%s); } catch { null; }" % JSON.stringify(_web_player_key()))
 		if stored_player is String and _valid_id(stored_player):
-			player_id = stored_player
-	if not player_id.is_empty() and player_id != _player_id:
+			configured_player_id = stored_player
+	if not configured_player_id.is_empty() and configured_player_id != _player_id:
 		_unconfirmed.clear()
 		_queue.clear()
 		interrupted = {}
-		_player_id = player_id
+		_player_id = configured_player_id
 	if _player_id.is_empty():
 		_player_id = _id()
 	if _web and OS.has_feature("web"):
@@ -154,10 +157,12 @@ func configure(dsn: String, build: String, android_referrer := "", player_id := 
 			_source = str(_context.get("marketing.referrer", ""))
 		if _source.is_empty():
 			_source = "direct"
-	else:
+	elif _platform == "android":
 		_source = install_source(str(_context.get("installer", "")))
 		if _source == "unknown" and _context.get("package_source") in [3, 4]:
 			_source = "package-installer"
+	else:
+		_source = "editor" if _platform == "editor" else "direct"
 	var user := SentryUser.new()
 	user.id = _player_id
 	user.ip_address = str(_context.get("ip_address", ""))
@@ -172,6 +177,18 @@ func configure(dsn: String, build: String, android_referrer := "", player_id := 
 	_flush()
 	refresh_configuration()
 	return true
+
+
+static func platform_name(os_name: String, editor: bool) -> String:
+	if editor:
+		return "editor"
+	match os_name.to_lower():
+		"android", "web", "ios", "windows", "macos", "linux", "visionos":
+			return os_name.to_lower()
+		"freebsd", "netbsd", "openbsd", "bsd":
+			return "bsd"
+		_:
+			return ""
 
 
 static func install_source(installer: String) -> String:
@@ -256,7 +273,6 @@ func begin_session() -> void:
 	_session_started_at = int(Time.get_unix_time_from_system())
 	var start := _event("session_start", _session_id)
 	start["occurred_at"] = _session_started_at
-	start["sentry.environment"] = "production"
 	_session_end = start.duplicate()
 	_session_end["kind"] = "session_end"
 	_session_end["event_id"] = _id()
@@ -269,8 +285,11 @@ func _exit_tree() -> void:
 	# Android can tear down the SDK before the tree. Save for the next launch
 	# if neither the pause notification nor the explicit quit path ran.
 	if not _web and not _session_end.is_empty():
-		_update_session_end()
-		_save()
+		if _platform != "android" and SentrySDK.is_enabled():
+			end_session()
+		else:
+			_update_session_end()
+			_save()
 
 
 func _send_event(payload: Dictionary) -> void:
@@ -349,7 +368,7 @@ func _next_receipt_batch() -> Array:
 	return batch
 
 
-func _received_receipts(result: int, status: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+func _received_receipts(result: int, status: int, _response_headers: PackedStringArray, body: PackedByteArray) -> void:
 	var checked := _checking
 	_checking = []
 	if result != HTTPRequest.RESULT_SUCCESS or status != 200 or checked.is_empty() or _endpoint.is_empty():
@@ -424,10 +443,13 @@ func progression(status: String, category: String, value: Variant = null,
 		result: Variant = null, subcategory: Variant = null, attempt_id := "",
 		previous_session := "", attributes := {}) -> void:
 	var details: Dictionary = attributes.duplicate()
+	var optional_attempt: Variant = attempt_id
+	if attempt_id.is_empty():
+		optional_attempt = null
 	details.merge({
 		"status": status, "category": category, "value": value,
 		"result": result, "subcategory": subcategory,
-		"attempt_id": attempt_id if not attempt_id.is_empty() else null,
+		"attempt_id": optional_attempt,
 	}, true)
 	_track("progression", details, previous_session)
 
@@ -479,7 +501,7 @@ func disable() -> void:
 	_sent_exposures.clear()
 	_sending = false
 	_queue.clear()
-	for path in [SAVE_PATH, SAVE_PATH + ".tmp"]:
+	for path in [_save_path, _save_path + ".tmp"]:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 
@@ -516,6 +538,7 @@ func _event(kind: String, session: String) -> Dictionary:
 		"platform": _platform, "kind": kind, "occurred_at": int(Time.get_unix_time_from_system()),
 		"source": _source, "campaign": _campaign, "build": _build, "duration_s": 0,
 		"app.platform": _platform, "telemetry.source": "gameplay",
+		"sentry.environment": _context.get("sentry.environment", "production"),
 	}, true)
 	payload.merge({"device": _device, "os": _os, "browser": _browser, "country": _country, "language": _language})
 	return payload
@@ -527,6 +550,7 @@ func _log(payload: Dictionary) -> void:
 		var value: Variant = payload[key]
 		if value != null:
 			fields[key] = JSON.stringify(value) if value is Array or value is Dictionary else value
+	fields["sentry.environment"] = _context.get("sentry.environment", "production")
 	SentrySDK.logger.info(payload.kind, [], fields)
 
 
@@ -552,7 +576,7 @@ func _flush() -> void:
 		_schedule_retry()
 
 
-func _completed(_result: int, status: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
+func _completed(_result: int, status: int, _response_headers: PackedStringArray, _body: PackedByteArray) -> void:
 	_sending = false
 	if _endpoint.is_empty() or _queue.is_empty():
 		return
@@ -571,20 +595,23 @@ func _schedule_retry() -> void:
 
 
 func _save() -> void:
-	var file := FileAccess.open(SAVE_PATH + ".tmp", FileAccess.WRITE)
+	var file := FileAccess.open(_save_path + ".tmp", FileAccess.WRITE)
 	if file != null:
+		var saved_session_end: Variant = _session_end
+		if _web:
+			saved_session_end = null
 		file.store_string(JSON.stringify({
 			"scope": _endpoint.sha256_text(), "player_id": _player_id, "queue": _queue,
-			"unconfirmed": _unconfirmed.values(), "session_end": _session_end if not _web else null
+			"unconfirmed": _unconfirmed.values(), "session_end": saved_session_end
 		}))
 		file.close()
-		DirAccess.rename_absolute(ProjectSettings.globalize_path(SAVE_PATH + ".tmp"), ProjectSettings.globalize_path(SAVE_PATH))
+		DirAccess.rename_absolute(ProjectSettings.globalize_path(_save_path + ".tmp"), ProjectSettings.globalize_path(_save_path))
 
 
 func _load_state(scope: String) -> Dictionary:
-	if not FileAccess.file_exists(SAVE_PATH):
+	if not FileAccess.file_exists(_save_path):
 		return {}
-	var state = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
+	var state = JSON.parse_string(FileAccess.get_file_as_string(_save_path))
 	if not state is Dictionary or state.get("scope") != scope:
 		return {}
 	_player_id = str(state.get("player_id", ""))

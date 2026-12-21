@@ -1,9 +1,11 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { definePage, type PageProps, usePluginApi, usePluginMutation, usePluginPermissions } from '@rustrak/plugin/ui';
+import { definePage, type PageProps, usePluginApi, usePluginMutation, usePluginPermissions, usePlugin } from '@rustrak/plugin/ui';
+import { Button, Input, Panel, Figure, FigureStrip, SettingsHeader, Tabs, Tab as RustrakTab, TabList, TabPanel } from '@rustrak/ui';
 import './growth.css';
 import LiveControls from './live-controls';
 import Table from './report-table';
 import Widgets from './widgets';
+import { PlatformOptions, platformLabel } from './platforms';
 
 export const config = definePage({
   sidebar: { label: 'nav.growth', icon: 'performance', rank: 1 },
@@ -41,22 +43,15 @@ const campaignLabel = (campaign: Campaign) =>
   [campaign.source, campaign.campaign].filter(Boolean).join(' / ') || 'Unattributed';
 const today = () => new Date().toISOString().slice(0, 10);
 
-function Panel({ title, detail, children }: { title: string; detail?: string; children: ReactNode }) {
-  return <section className="gg-panel">
-    <header><h2>{title}</h2>{detail && <p>{detail}</p>}</header>
-    {children}
-  </section>;
-}
-
 function Metric({ label, value, detail }: { label: string; value: ReactNode; detail: string }) {
-  return <div className="gg-metric"><span>{label}</span><strong>{value}</strong><small>{detail}</small></div>;
+  return <Figure label={label} value={value} footnote={detail} />;
 }
 
 function Activity({ trend }: { trend: Report['trend'] }) {
   const max = Math.max(1, ...trend.map(point => point.active));
   const [selected, select] = useState<string | null>(null);
   const point = trend.find(entry => entry.day === selected) ?? trend.at(-1);
-  return <Panel title="Daily active players" detail="Unique players with a session start, grouped by UTC day.">
+  return <Panel title="Daily active players" hint="Unique players with a session start, grouped by UTC day.">
     {point && <div className="gg-chart-summary" aria-live="polite">
       <strong>{count(point.active)}</strong><span>{dateLabel(point.day)} · {count(point.new_players)} new · {units(point.sessions, 'session')}</span>
     </div>}
@@ -77,7 +72,7 @@ function Funnel({ newPlayers, firstMatchPlayers }: { newPlayers: number; firstMa
     { label: 'First session', players: newPlayers },
     { label: 'First match completed', players: firstMatchPlayers },
   ];
-  return <Panel title="First-match funnel" detail="New players who reached each step in order during the selected period.">
+  return <Panel title="First-match funnel" hint="New players who reached each step in order during the selected period.">
     <ol className="gg-funnel">{steps.map(({ label, players }, index) => {
       const share = ratio(players, newPlayers);
       return <li key={label}>
@@ -109,11 +104,11 @@ function downloadCampaigns(rows: Campaign[], currency: string) {
 }
 
 function Campaigns({ rows, currency, drill }: { rows: Campaign[]; currency: string; drill: (campaign: Campaign) => void }) {
-  return <Panel title="Campaign scorecard" detail="Click a campaign to filter every report. ROAS compares revenue with spend in the selected period.">
-    {!!rows.length && <div className="gg-actions"><button type="button" onClick={() => downloadCampaigns(rows, currency)}>Download CSV</button></div>}
+  return <Panel title="Campaign scorecard" hint="Click a campaign to filter every report. ROAS compares revenue with spend in the selected period.">
+    {!!rows.length && <div className="gg-actions"><Button type="button" onClick={() => downloadCampaigns(rows, currency)}>Download CSV</Button></div>}
     <Table columns={['Campaign', 'New players', 'D1', 'D7', 'Net revenue', 'Spend', 'Cost / new player', 'Period ROAS']}
       rows={rows.map(row => [
-        <button className="gg-text-button" type="button" onClick={() => drill(row)}>{campaignLabel(row)}</button>,
+        <Button variant="ghost" type="button" onClick={() => drill(row)}>{campaignLabel(row)}</Button>,
         count(row.players), pct(row.d1), pct(row.d7), money(row.net, currency), money(row.spend, currency),
         money(row.spend === null ? null : ratio(row.spend, row.players), currency),
         pct(ratio(row.net, row.spend ?? 0)),
@@ -145,14 +140,14 @@ function SpendForm({ currency }: { currency: string }) {
       setMessage('Spend recorded.');
     } });
   }
-  return <Panel title="Record campaign spend" detail="Enter spend for one campaign, platform, and UTC date. Use the same source and campaign values as the tagged links.">
+  return <Panel title="Record campaign spend" hint="Enter spend for one campaign, platform, and UTC date. Use the same source and campaign values as the tagged links.">
     <form className="gg-form" onSubmit={save}>
-      <label>Date <input name="day" type="date" required defaultValue={today()} max={today()} /></label>
-      <label>Platform <select name="platform" aria-label="Platform"><option value="android">Android</option><option value="web">Web</option></select></label>
-      <label>Source <input name="source" required maxLength={100} placeholder="newsletter" /></label>
-      <label>Campaign <input name="campaign" required maxLength={100} placeholder="launch" /></label>
-      <label>Amount ({currency}) <input name="amount" type="number" min="0.000001" step="0.000001" required /></label>
-      <button className="gg-primary" disabled={submit.isPending} type="submit">{submit.isPending ? 'Saving…' : 'Record spend'}</button>
+      <label>Date <Input name="day" type="date" required defaultValue={today()} max={today()} /></label>
+      <label>Platform <select name="platform" aria-label="Platform" defaultValue="android"><PlatformOptions /></select></label>
+      <label>Source <Input name="source" required maxLength={100} placeholder="newsletter" /></label>
+      <label>Campaign <Input name="campaign" required maxLength={100} placeholder="launch" /></label>
+      <label>Amount ({currency}) <Input name="amount" type="number" min="0.000001" step="0.000001" required /></label>
+      <Button variant="primary" disabled={submit.isPending} type="submit">{submit.isPending ? 'Saving…' : 'Record spend'}</Button>
     </form>
     <p role="status">{message || (submit.isError ? 'Could not record spend. Check the fields and your project permissions.' : '')}</p>
   </Panel>;
@@ -160,14 +155,14 @@ function SpendForm({ currency }: { currency: string }) {
 
 function Copy({ text }: { text: string }) {
   const [message, setMessage] = useState('');
-  return <div className="gg-copy"><input aria-label="Copyable value" readOnly value={text} onFocus={event => event.target.select()} />
-    <button type="button" onClick={async () => {
+  return <div className="gg-copy"><Input boxClassName="gg-copy-field" className="font-mono" aria-label="Copyable value" readOnly value={text} onFocus={event => event.target.select()} />
+    <Button type="button" onClick={async () => {
       try { await navigator.clipboard.writeText(text); setMessage('Copied'); }
       catch { setMessage('Select and copy the field'); }
-    }}>Copy</button><span role="status">{message}</span></div>;
+    }}>Copy</Button><span role="status">{message}</span></div>;
 }
 
-function Setup({ projectId }: { projectId: string | number }) {
+function CampaignLinkBuilder() {
   const [link, setLink] = useState('');
   const [error, setError] = useState('');
   const [platform, setPlatform] = useState('web');
@@ -192,24 +187,60 @@ function Setup({ projectId }: { projectId: string | number }) {
       setLink(url.toString());
     } catch { setError('Enter a valid HTTPS or HTTP destination URL.'); }
   }
+  return <Panel title="Campaign link builder" hint="Use a tagged URL for web or attach the same tags to the Google Play install referrer.">
+    <form className="gg-form" onSubmit={build}>
+      <label>Destination <select aria-label="Destination" value={platform} onChange={event => { setPlatform(event.target.value); setLink(''); setError(''); }}>
+        <option value="web">Web game</option><option value="android">Google Play</option>
+      </select></label>
+      <label>Destination URL <Input name="url" type="url" required placeholder={platform === 'web' ? 'https://game.example.com/play' : 'https://play.google.com/store/apps/details?id=…'} /></label>
+      <label>UTM source <Input name="utm_source" required maxLength={100} placeholder="newsletter" /></label>
+      <label>UTM medium <Input name="utm_medium" maxLength={100} placeholder="email" /></label>
+      <label>UTM campaign <Input name="utm_campaign" required maxLength={100} placeholder="launch" /></label>
+      <Button type="submit" variant="primary">Build link</Button>
+    </form>
+    {error && <p role="alert">{error}</p>}{link && <Copy text={link} />}
+  </Panel>;
+}
+
+function Setup({ projectId }: { projectId: string | number }) {
+  const { publicUrl, pluginId } = usePlugin();
+  const origin = publicUrl.replace(/\/+$/, '');
+  const api = origin + '/api/projects/' + projectId + '/plugins/' + pluginId;
+  const player = { player_id: 'player-123', platform: 'web', build: '1.0.0' };
+  const receipt = { player_id: player.player_id, platform: player.platform, event_ids: ['event-123'] };
+  const exposure = { player, experiment_key: 'first_match_hints', variant: 'treatment' };
+  const routes = [
+    { path: '/config/evaluate', label: 'Evaluate remote configuration', request: player, response: '200 — revision, values and experiment assignments.' },
+    { path: '/events/receipts', label: 'Confirm gameplay event delivery', request: receipt, response: '200 — array of received event IDs (up to 32 supplied IDs).' },
+    { path: '/sessions/receipts', label: 'Session receipts', request: receipt, response: '200 — same receipt contract as /events/receipts.' },
+    { path: '/experiments/expose', label: 'Record experiment exposure', request: exposure, response: '204 — accepted exposure.' },
+    { path: '/experiments/expose/ack', label: 'Record exposure with acknowledgement', request: exposure, response: '200 — {"accepted": true}.' },
+  ];
   return <div className="gg-stack">
-    <Panel title="Connect your game" detail="Send the first session when the player reaches the game. Use the project DSN’s public key for gameplay events.">
-      <Copy text={location.origin + '/api/' + projectId + '/envelope/'} />
-      <p className="gg-note">The Godot adapter in the plugin source keeps a persistent player ID and retries queued events one at a time. Send a test session from each export and check Overview.</p>
-      <p className="gg-note">Submit purchases, refunds, ad revenue and spend to the finance API with a project token that has Game finance permission. Keep this token on your backend.</p>
+    <Panel title="Sentry SDK" hint="Initialize the Sentry SDK with the project DSN and enable logs.">
+      <Copy text={origin + '/api/' + projectId + '/envelope/'} />
+      <p className="gg-note">The Godot adapter (godot/game_growth.gd) maintains the player ID, session ID and a persistent outbox until Rustrak confirms receipt. In Logs, filter by <code>telemetry.source:gameplay</code>.</p>
+      <p className="gg-note">For virtual currency, send <code>earn</code> and <code>expense</code> with the standard gameplay fields plus currency, positive amount, resulting balance, category and subcategory. Record successful transactions only.</p>
     </Panel>
-    <Panel title="Campaign link builder" detail="Use a tagged URL for web or attach the same tags to the Google Play install referrer.">
-      <form className="gg-form" onSubmit={build}>
-        <label>Destination <select aria-label="Destination" value={platform} onChange={event => { setPlatform(event.target.value); setLink(''); setError(''); }}>
-          <option value="web">Web game</option><option value="android">Google Play</option>
-        </select></label>
-        <label>Destination URL <input name="url" type="url" required placeholder={platform === 'web' ? 'https://game.example.com/play' : 'https://play.google.com/store/apps/details?id=…'} /></label>
-        <label>UTM source <input name="utm_source" required maxLength={100} placeholder="newsletter" /></label>
-        <label>UTM medium <input name="utm_medium" maxLength={100} placeholder="email" /></label>
-        <label>UTM campaign <input name="utm_campaign" required maxLength={100} placeholder="launch" /></label>
-        <button type="submit" className="gg-primary">Build link</button>
-      </form>
-      {error && <p role="alert">{error}</p>}{link && <Copy text={link} />}
+    <Panel title="Plugin API" hint="Public game routes use the DSN public key in the X-Rustrak-Key header and accept JSON.">
+      <pre>{'Content-Type: application/json\nX-Rustrak-Key: <DSN public key>'}</pre>
+      <p className="gg-note">Platform values: <code>android</code>, <code>web</code>, <code>editor</code>, <code>ios</code>, <code>windows</code>, <code>macos</code>, <code>linux</code>, <code>bsd</code>, <code>visionos</code>.</p>
+      <div className="gg-api-routes">
+        {routes.map(route => <section key={route.path} className="gg-api-route">
+          <h3>{route.label}</h3>
+          <code>POST {route.path}</code>
+          <Copy text={api + route.path} />
+          <details className="gg-example"><summary>Request JSON</summary>
+            <pre aria-label={route.label + ' request example'}>{JSON.stringify(route.request, null, 2)}</pre>
+          </details>
+          <p className="gg-note">{route.response}</p>
+        </section>)}
+      </div>
+      <p className="gg-note">Fetch remote config at startup and use local defaults when unavailable. Record an experiment exposure only when its assignment affects gameplay.</p>
+    </Panel>
+    <Panel title="Finance API" hint="Submit verified purchases, refunds, ad revenue and spend from your backend.">
+      <Copy text={api + '/finance'} />
+      <p className="gg-note"><code>POST /finance</code> requires a Bearer project token with Game finance create permission. Keep the token on your backend.</p>
     </Panel>
   </div>;
 }
@@ -217,19 +248,18 @@ function Setup({ projectId }: { projectId: string | number }) {
 function ReportContent({ tab, data, currency, select, drill }: {
   tab: Tab; data: Report; currency: string; select: (tab: Tab) => void; drill: (campaign: Campaign) => void;
 }) {
-  const { can } = usePluginPermissions();
   const net = data.finance.purchases + data.finance.ads - data.finance.refunds;
   if (tab === 'Campaigns') return <Campaigns rows={data.campaigns} currency={currency} drill={drill} />;
   if (tab === 'Retention') return <div className="gg-stack">
-    <div className="gg-metrics">
+    <FigureStrip className="gg-metrics">
       <Metric label="Day 1" value={pct(data.d1)} detail="Returned the next UTC day" />
       <Metric label="Day 7" value={pct(data.d7)} detail="Returned on the seventh UTC day" />
       <Metric label="Day 30" value={pct(data.d30)} detail="Returned on the thirtieth UTC day" />
-    </div>
-    <Panel title="First-session cohorts" detail="Percentages include only cohorts whose return day has finished. Use the 90-day view for D30.">
+    </FigureStrip>
+    <Panel title="First-session cohorts" hint="Percentages include only cohorts whose return day has finished. Use the 90-day view for D30.">
       <Table columns={['Cohort date', 'New players', 'D1', 'D7', 'D30']}
         rows={data.cohorts.map(row => [row.day, count(row.players), ...[row.d1, row.d7, row.d30].map(value =>
-          <span className="gg-heat" style={{ backgroundColor: value === null ? undefined : 'color-mix(in srgb, var(--gg-accent) ' + (10 + value * 38) + '%, transparent)' }}>{pct(value)}</span>
+          <span className="gg-heat" style={{ backgroundColor: value === null ? undefined : 'color-mix(in srgb, var(--chart-1) ' + (10 + value * 38) + '%, transparent)' }}>{pct(value)}</span>
         )])} empty="Cohorts appear after the first gameplay session." />
     </Panel>
   </div>;
@@ -240,38 +270,37 @@ function ReportContent({ tab, data, currency, select, drill }: {
         [row.level, count(row.started), count(row.completed), count(row.failed)])} empty="No progression events in this period." />
     </Panel>
   </div>;
-  if (tab === 'Devices') return <Panel title="Device and build breakdown" detail="Top 50 combinations. A player can count under multiple device or build combinations.">
+  if (tab === 'Devices') return <Panel title="Device and build breakdown" hint="Top 50 combinations. A player can count under multiple device or build combinations.">
     <Table columns={['Platform', 'Device', 'OS', 'Browser', 'Build', 'Players', 'Sessions']}
-      rows={data.devices.map(row => [row.platform === 'web' ? 'Web' : 'Android', row.device || '—', row.os || '—',
+      rows={data.devices.map(row => [platformLabel(row.platform), row.device || '—', row.os || '—',
         row.browser || '—', row.build || '—', count(row.players), count(row.sessions)])} empty="Device information arrives with session starts." />
   </Panel>;
   if (tab === 'Revenue') return <div className="gg-stack">
-    <div className="gg-metrics">
+    <FigureStrip className="gg-metrics">
       <Metric label="Net revenue" value={data.finance.records ? money(net, currency) : '—'} detail="Purchases + ads − refunds" />
       <Metric label="Campaign spend" value={money(data.finance.spend, currency)} detail="From recorded spend" />
       <Metric label="Period ROAS" value={pct(ratio(net, data.finance.spend ?? 0))} detail="Net revenue / spend in this window" />
-    </div>
-    <Panel title="Revenue streams" detail={'Amounts are shown in ' + currency + '. Financial events are submitted by your backend.'}>
+    </FigureStrip>
+    <Panel title="Revenue streams" hint={'Amounts are shown in ' + currency + '. Financial events are submitted by your backend.'}>
       <Table columns={['Stream', 'Amount']} rows={data.finance.records ? [
         ['Purchases', money(data.finance.purchases, currency)], ['Ad revenue', money(data.finance.ads, currency)],
         ['Refunds', money(data.finance.refunds, currency)], ['Paying players with IDs', count(data.finance.paying_players)],
         ['Purchase records', count(data.finance.purchase_records)],
       ] : []} empty="No finance records for this currency and period." />
     </Panel>
-    {can('finance', 'create') && <SpendForm currency={currency} />}
   </div>;
   return <div className="gg-stack">
-    <div className="gg-metrics">
+    <FigureStrip className="gg-metrics">
       <Metric label="Active players" value={count(data.active)} detail={count(data.new_players) + ' new in this period'} />
       <Metric label="Day 1 retention" value={pct(data.d1)} detail={'Day 7 ' + pct(data.d7) + ' · Day 30 ' + pct(data.d30)} />
       <Metric label="Sessions" value={count(data.sessions)} detail={data.ended_sessions ? decimal.format(data.play_seconds / data.ended_sessions / 60) + ' min per ended session' : 'Awaiting session duration'} />
       <Metric label="Net revenue" value={data.finance.records ? money(net, currency) : '—'} detail={data.finance.spend === null ? 'Spend unavailable' : pct(ratio(net, data.finance.spend)) + ' period ROAS'} />
-    </div>
+    </FigureStrip>
     {!data.sessions && <div className="gg-empty gg-start">
-      <span>No sessions match this view.</span><button type="button" onClick={() => select('Setup')}>Connect your game</button>
+      <span>No sessions match this view.</span><Button type="button" onClick={() => select('Setup')}>Connect your game</Button>
     </div>}
     <div className="gg-split"><Activity trend={data.trend} /><Funnel newPlayers={data.new_players} firstMatchPlayers={data.first_match_players} /></div>
-    <Panel title="Match engagement" detail="Players who completed a match and the total number of completions.">
+    <Panel title="Match engagement" hint="Players who completed a match and the total number of completions.">
       <div className="gg-pairs"><span><strong>{count(data.match_players)}</strong> {data.match_players === 1 ? 'player' : 'players'}</span><span><strong>{count(data.matches)}</strong> {data.matches === 1 ? 'match' : 'matches'}</span></div>
     </Panel>
   </div>;
@@ -279,6 +308,7 @@ function ReportContent({ tab, data, currency, select, drill }: {
 
 export default function GameGrowth({ projectId }: PageProps<'project'>) {
   const [tab, select] = useState<Tab>('Overview');
+  const { can } = usePluginPermissions();
   const [days, setDays] = useState('30');
   const [platform, setPlatform] = useState('all');
   const [currency, setCurrency] = useState('USD');
@@ -287,32 +317,39 @@ export default function GameGrowth({ projectId }: PageProps<'project'>) {
   const showGrowthFilters = tab !== 'Widgets' && tab !== 'Setup' && !controlsTab;
   const filters = { days, platform, ...(campaign ? { source: campaign.source, campaign: campaign.campaign } : {}) };
   const report = usePluginApi<Report>('/report', { ...filters, currency });
+  const reportContent = report.isError
+    ? <p className="gg-empty" role="alert">The report could not load. Try refreshing or check your project permissions.</p>
+    : report.data ? <ReportContent tab={tab} data={report.data} currency={currency} select={select}
+      drill={row => { setCampaign(row); select('Overview'); }} />
+    : <p className="gg-empty" role="status">Loading report…</p>;
   return <main className="gg">
-    <div className="gg-heading"><div><h1>Game Growth</h1><p>Track player activity, retention, and campaign performance.</p></div>
-      {showGrowthFilters && <div className="gg-filters">
-        <label>Period <select aria-label="Period" value={days} onChange={event => setDays(event.target.value)}>
-          <option value="1">1 day</option><option value="7">Last 7 days</option>
-          <option value="30">Last 30 days</option><option value="90">Last 90 days</option>
-        </select></label>
-        <label>Platform <select aria-label="Platform" value={platform} onChange={event => setPlatform(event.target.value)}>
-          <option value="all">All platforms</option><option value="android">Android</option><option value="web">Web</option>
-        </select></label>
-        <label>Currency <select aria-label="Currency" value={currency} onChange={event => setCurrency(event.target.value)}>
-          {['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY', 'BRL', 'INR', 'KRW', 'MXN'].map(code => <option key={code}>{code}</option>)}
-        </select></label>
-        <button type="button" onClick={() => void report.refetch()} disabled={report.isFetching}>Refresh</button>
-      </div>}
-    </div>
-    <nav aria-label="Game growth reports" className="gg-tabs">{tabs.map(name =>
-      <button key={name} type="button" aria-current={tab === name ? 'page' : undefined} onClick={() => select(name)}>{name}</button>
-    )}</nav>
-    {showGrowthFilters && campaign && <div className="gg-selection">Campaign <strong>{campaignLabel(campaign)}</strong>
-      <button type="button" onClick={() => setCampaign(null)}>Clear filter</button></div>}
-    {tab === 'Setup' ? <Setup projectId={projectId} /> : controlsTab ? <LiveControls section={tab} /> :
-      tab === 'Widgets' ? <Widgets key={projectId} projectId={projectId} /> :
-        report.isError ? <p className="gg-empty" role="alert">The report could not load. Try refreshing or check your project permissions.</p> :
-          report.data ? <ReportContent tab={tab} data={report.data} currency={currency} select={select}
-            drill={row => { setCampaign(row); select('Overview'); }} /> :
-            <p className="gg-empty" role="status">Loading report…</p>}
+    <Tabs value={tab} onValueChange={value => select(value as Tab)}>
+      <SettingsHeader title="Game Growth"
+        tabs={<TabList aria-label="Game growth reports">{tabs.map(name => <RustrakTab key={name} value={name}>{name}</RustrakTab>)}</TabList>}
+        actions={showGrowthFilters && <div className="gg-filters">
+          <label>Period <select aria-label="Period" value={days} onChange={event => setDays(event.target.value)}>
+            <option value="1">1 day</option><option value="7">Last 7 days</option>
+            <option value="30">Last 30 days</option><option value="90">Last 90 days</option>
+          </select></label>
+          <label>Platform <select aria-label="Platform" value={platform} onChange={event => setPlatform(event.target.value)}>
+            <option value="all">All platforms</option><PlatformOptions />
+          </select></label>
+          <label>Currency <select aria-label="Currency" value={currency} onChange={event => setCurrency(event.target.value)}>
+            {['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY', 'BRL', 'INR', 'KRW', 'MXN'].map(code => <option key={code}>{code}</option>)}
+          </select></label>
+          <Button type="button" onClick={() => void report.refetch()} disabled={report.isFetching}>Refresh</Button>
+      </div>} />
+      <TabPanel key={tab} value={tab}>
+        {showGrowthFilters && campaign && <div className="gg-selection">Campaign <strong>{campaignLabel(campaign)}</strong>
+          <Button type="button" onClick={() => setCampaign(null)}>Clear filter</Button></div>}
+        {tab === 'Setup' ? <Setup key={projectId} projectId={projectId} /> : controlsTab ? <LiveControls key={projectId} section={tab} /> :
+          tab === 'Widgets' ? <Widgets key={projectId} projectId={projectId} /> :
+          tab === 'Campaigns' ? <div className="gg-stack">
+            {reportContent}
+            <CampaignLinkBuilder />
+            {can('finance', 'create') && <SpendForm currency={currency} />}
+          </div> : reportContent}
+      </TabPanel>
+    </Tabs>
   </main>;
 }

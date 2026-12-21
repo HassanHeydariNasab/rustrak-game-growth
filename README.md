@@ -29,9 +29,9 @@ Compose:
 
 After the setup container exits successfully, enable Game Growth for the desired projects in **Settings → Plugins** and grant **Game analytics**, **Game finance** and **Live controls** as appropriate. The service host, port and shared token are configured automatically. `docker compose --env-file deploy/.env -f deploy/rustrak.postgres.compose.yaml logs game-growth-setup` reports installation progress.
 
-When upgrading, retain the existing Compose project name, `postgres_data` and `rustrak_pg_core_data` volumes, database passwords and public Rustrak hostname. Initialization creates missing roles and schema only; existing installations must have the current Game Growth schema. Configure the public reverse proxy to reach Rustrak on port 8080. Remove any older rule forwarding Game Growth paths directly to the database service once the setup succeeds. The service listens privately on port 8081. Plugin HTTP requests have Rustrak's two-second execution budget; keep analytics queries bounded.
+When upgrading, retain the existing Compose project name, `postgres_data` and `rustrak_pg_core_data` volumes, database passwords and public Rustrak hostname. The schema initializer applies the current schema transactionally on every run, preserving existing logs, acquisition, configuration and finance tables. Update the database service and rerun the schema initializer together when upgrading. Configure the public reverse proxy to reach Rustrak on port 8080. Remove any older rule forwarding Game Growth paths directly to the database service once the setup succeeds. The service listens privately on port 8081. Plugin HTTP requests have Rustrak's two-second execution budget; keep analytics queries bounded.
 
-For development outside Compose, `npm ci`, `npm run check` and `npm run build` produce `dist/game-growth-0.7.1.rtp` using Node.js 24 and Rust with the `wasm32-wasip2` target. Use `deploy/build-postgres-image.sh` to build the Game Growth database service separately.
+For development outside Compose, `npm ci`, `npm run check` and `npm run build` produce `dist/game-growth-0.7.4.rtp` using Node.js 24 and Rust with the `wasm32-wasip2` target. Use `deploy/build-postgres-image.sh` to build the Game Growth database service separately.
 
 ## SQL widgets
 
@@ -81,23 +81,28 @@ Call `end_session()` before quitting the scene tree. The adapter checkpoints And
 
 Deploy the database definitions and configure the Game Growth plugin and database service before shipping the updated adapter. The adapter sends `POST /api/projects/{project_id}/plugins/game-growth/events/receipts` with the DSN public key in `X-Rustrak-Key` and a JSON body containing `platform`, `player_id` and `event_ids` (1–32 IDs). The response is a JSON array of supplied IDs found in that player's landing or gameplay logs for the project and platform. The previous session receipts URL also accepts these requests from installed clients.
 
-The Sentry SDK handles log transport. The adapter queues up to 500 experiment exposures and retries transient failures. It generates an opaque local player ID by default. To associate verified revenue with a player, pass your own opaque backend-issued analytics ID and use the same value in the finance record. Supply it before the first session. Player identity is scoped to each platform, so the same ID on Android and web counts as two platform players.
+The Sentry SDK handles log transport. The adapter queues up to 500 experiment exposures and retries transient failures. It generates an opaque local player ID by default. To associate verified revenue with a player, pass your own opaque backend-issued analytics ID and use the same value in the finance record. Supply it before the first session. Player identity is scoped to each platform, so the same ID on Android and web counts as two platform players. The adapter identifies the Editor and native operating system automatically.
 
 - **Web.** The adapter reads the initial page's UTM query string and records a coarse browser family. If a landing page redirects to the game, forward the campaign query parameters. Verify the event endpoint is allowed by your game's Content Security Policy.
 - **Android.** Use the dashboard to build a Google Play URL. Retrieve its referrer with your Android Play Install Referrer integration, then pass the decoded query string as `install_referrer` before the first session. Supply the installing package name as `{"installer": package_name}` in the sixth argument to `configure`. Only look up the Play referrer for `com.android.vending`. The adapter records the installer as source and keeps the UTM parameters separate.
-- **Both exports.** Use the game's Rustrak DSN from **Project Settings → SDK**. Call `disable()` to stop collection and discard local identity and unsent events. Set Rustrak Logs retention to match your reporting window. A window of at least 90 days covers all views. First-touch acquisition rows are kept separately so history expiry cannot turn returning players into new players.
+- **All exports.** Use the game's Rustrak DSN from **Project Settings → SDK**. Pass `{"sentry.environment": "test"}` in the adapter context for test builds, and initialize the SDK with the same environment and test DSN. Test outboxes use a separate save file. Call `disable()` to stop collection and discard local identity and unsent events. Set Rustrak Logs retention to match your reporting window. A window of at least 90 days covers all views. First-touch acquisition rows are kept separately so history expiry cannot turn returning players into new players.
+
+## Project Setup
+
+Open Game Growth → Setup for the Sentry envelope endpoint, all public plugin API routes with project-specific URLs, request examples and response contracts, and the protected finance endpoint. The URLs use the Rustrak server’s configured public address.
 
 ## Send events directly
 
 POST a Sentry log envelope to `/api/{project_id}/envelope/` using the project's Rustrak DSN key. Use the event kind as the log body, the occurrence time as the log timestamp, and `telemetry.source:gameplay` as a typed string attribute. Include the gameplay fields as typed attributes. Reuse the log envelope ID and bytes when retrying delivery.
 
-Required fields are `event_id`, `player_id`, `session_id`, `platform` (`android`, `web`), `kind`, and `occurred_at` (Unix seconds). Opaque IDs use ASCII letters, digits, hyphens, underscores, colons, and periods, up to 96 characters. Optional fields are `source`, `campaign`, `build`, `device`, `os`, `browser`, `duration_s`, `country`, and `language`. Country accepts a two-letter code from the game or its backend. Language accepts a locale such as `pt-BR`. The Godot adapter sends the device locale and accepts country as the optional fifth argument to `configure`. The adapter retains pending exposures for up to 30 days. Reports deduplicate event IDs and session markers.
+Required fields are `event_id`, `player_id`, `session_id`, `platform` (`android`, `web`, `editor`, `ios`, `windows`, `macos`, `linux`, `bsd`, `visionos`), `kind`, and `occurred_at` (Unix seconds). Opaque IDs use ASCII letters, digits, hyphens, underscores, colons, and periods, up to 96 characters. Optional fields are `source`, `campaign`, `build`, `device`, `os`, `browser`, `duration_s`, `country`, and `language`. Country accepts a two-letter code from the game or its backend. Language accepts a locale such as `pt-BR`. The Godot adapter sends the device locale and accepts country as the optional fifth argument to `configure`. The adapter retains pending exposures for up to 30 days. Reports deduplicate event IDs and session markers.
 
 | Event | When to send it |
 | --- | --- |
-| `session_start` | A player starts playing. Include campaign, build, and device metadata where available. The Godot adapter sets `sentry.environment` to `production`. |
+| `session_start` | A player starts playing. Include campaign, build, and device metadata where available. The Godot adapter includes `sentry.environment` from the supplied context (default `production`) in every gameplay log. |
 | `session_end` | A session ends. Include its elapsed playtime in `duration_s`. The Godot adapter carries over `sentry.environment` from the session start. |
 | `progression` | A gameplay attempt starts or ends. Include `status` (`START`, `FAIL`, or `COMPLETE`) and a nonempty `category`. Optional fields are the numeric `value` and the strings `result` and `subcategory`. |
+| `earn`, `expense` | A committed virtual-currency credit or debit. Include `currency`, `amount`, `balance`, `category` and `subcategory`. |
 
 Send level starts and outcomes as `progression` with the stable level ID as `category`. The Godot level helpers take any `subcategory` string as an optional second argument. The Progression report counts starts, completions, and failures by category regardless of subcategory.
 
@@ -113,7 +118,7 @@ Send `POST /api/projects/{project_id}/plugins/game-growth/finance` from your bac
 
 Required fields are `record_id`, `kind` (`purchase`, `refund`, `ad_revenue`, `spend`), `platform`, `occurred_at` (Unix seconds), `currency` (uppercase currency code), and positive integer `micros`. One currency unit is 1,000,000 micros. Refunds are sent as positive amounts and subtracted in the report.
 
-For revenue, include `player_id` to inherit first-touch attribution. If the player has no acquisition row, supplied `source` and `campaign` are used. Spend requires both labels and omits `player_id`. Import one platform's spend at a time. The Revenue tab can also record spend manually.
+For revenue, include `player_id` to inherit first-touch attribution. If the player has no acquisition row, supplied `source` and `campaign` are used. Spend requires both labels and omits `player_id`. Import one platform's spend at a time. The Campaigns tab provides the campaign link builder and manual campaign spend recording.
 
 Example payload for a $4.99 verified purchase.
 
@@ -140,9 +145,14 @@ Example payload for a $4.99 verified purchase.
 
 The reporting design draws on [GameAnalytics cohorts and progression](https://docs.gameanalytics.com/products-and-features/analytics-iq/overview/), [AppsFlyer campaign cost and ROAS reporting](https://support.appsflyer.com/hc/en-us/articles/207040526-ROI360-cost-aggregation-overview), and [Amplitude behavioral cohorts](https://info.amplitude.com/rs/138-CDN-550/images/Amplitude-behavioral-cohorting-guide.pdf).
 
+
+### Virtual currency
+
+Use the Sentry log messages `earn` and `expense` via the standard gameplay event contract. Include every shared player, session, platform, build and attribution field. Additional attributes are `currency` (for example, `stars`), positive integer `amount`, resulting `balance`, `category` and `subcategory` identifying the source or purchased item. Record an earn or expense only after it is committed; do not send another event for retries or free re-equips. These virtual-currency events are available in Logs and the widgets SQL dataset through their typed attributes.
+
 ## Live controls
 
-Publish a configuration in the **Remote config** tab. Each change creates a new immutable revision. The editor can restore an earlier snapshot by publishing it as a new revision. An older editor cannot overwrite a newer revision. Preview evaluates a given opaque player ID, platform, and exact build without generating an exposure.
+In the **Remote config** tab, add a parameter, select String, Boolean or Number, enter its value and publish. Use Add rollout on a parameter to set an override value, traffic, platform and build. Each change creates a new immutable revision. The editor can restore an earlier snapshot by publishing it as a new revision. An older editor cannot overwrite a newer revision. Preview evaluates a given opaque player ID, platform, and exact build without generating an exposure.
 
 ```json
 {
@@ -153,7 +163,7 @@ Publish a configuration in the **Remote config** tab. Each change creates a new 
 }
 ```
 
-The config document accepts 32 named booleans, numbers, or strings and one rollout per key. Platform and exact build are optional targeting conditions. Buckets use the project, platform, parameter, and player ID, so an increased rollout preserves users already in the bucket. Client-readable configuration must contain public values only.
+The config document accepts 32 named booleans, numbers, or strings (up to 240 UTF-8 bytes per string) and one rollout per key. For a game with configurable ad boards, add a String parameter such as `ad_board_image_url` and paste the direct public HTTPS image URL. The game defines how the parameter is used. Platform and exact build are optional targeting conditions. Buckets use the project, platform, parameter, and player ID, so an increased rollout preserves users already in the bucket. Client-readable configuration must contain public values only.
 
 A/B tests define two distinct values for an existing game parameter and split eligible players 50/50. Experiment assignment overrides the published value for enrolled players. Pause temporarily removes the override and preserves assignments; ending a test is final. The **Experiments** tab reports exposed players, first-match conversion within 24 hours, exact day-1 return, per-arm denominators, and a sample-ratio mismatch warning once at least 50 exposures are recorded. It displays observed completions while conversion windows mature.
 

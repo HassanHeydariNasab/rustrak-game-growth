@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::routes::events::{identifier, safe_label};
+use crate::routes::events::{identifier, safe_label, supported_platform};
 use rustrak_plugin::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -161,7 +161,7 @@ fn same_type(a: &Value, b: &Value) -> bool {
 }
 
 fn target(platform: &str, build: &str) -> bool {
-    matches!(platform, "" | "android" | "web") && safe_label(build)
+    (platform.is_empty() || supported_platform(platform)) && safe_label(build)
 }
 
 fn matches_player(platform: &str, build: &str, player: &Player) -> bool {
@@ -171,7 +171,7 @@ fn matches_player(platform: &str, build: &str, player: &Player) -> bool {
 
 fn valid_player(player: &Player) -> bool {
     identifier(&player.player_id)
-        && matches!(player.platform.as_str(), "android" | "web")
+        && supported_platform(&player.platform)
         && safe_label(&player.build)
 }
 

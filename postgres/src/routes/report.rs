@@ -1,4 +1,4 @@
-use crate::routes::events::currency;
+use crate::routes::events::{currency, supported_platform};
 use rustrak_plugin::prelude::*;
 use serde::Deserialize;
 use serde_json::Value;
@@ -17,9 +17,7 @@ pub(crate) struct Filters {
 pub(crate) fn report(ctx: &Ctx, Query(filters): Query<Filters>) -> Result<Json<Value>> {
     let platform = filters.platform.as_deref().filter(|value| *value != "all");
     let report_currency = filters.currency.as_deref().unwrap_or("USD");
-    if platform.is_some_and(|value| !matches!(value, "android" | "web"))
-        || !currency(report_currency)
-    {
+    if platform.is_some_and(|value| !supported_platform(value)) || !currency(report_currency) {
         return Err(Error::BadRequest("invalid platform or currency".into()));
     }
     let days = filters.days.unwrap_or(30);

@@ -66,7 +66,7 @@ services:
         condition: service_completed_successfully
 
   game-growth-schema:
-    image: game-growth-schema:0.7.0
+    image: game-growth-schema:0.7.1
     build:
       context: *game-growth-source
       dockerfile_inline: |
@@ -82,18 +82,13 @@ services:
     entrypoint: [sh, -ec]
     command:
       - |
-        exists=$$(psql -X -v ON_ERROR_STOP=1 -Atc "SELECT to_regnamespace('game_growth') IS NOT NULL")
-        if [ "$$exists" = f ]; then
-          psql -X -v ON_ERROR_STOP=1 -f /schema.sql
-        elif [ "$$exists" != t ]; then
-          exit 1
-        fi
+        psql -X -v ON_ERROR_STOP=1 -f /schema.sql
     depends_on:
       rustrak:
         condition: service_healthy
 
   game-growth:
-    image: game-growth-postgres:0.7.0
+    image: game-growth-postgres:0.7.1
     build:
       context: *game-growth-source
       dockerfile: postgres/Dockerfile
@@ -108,7 +103,7 @@ services:
         condition: service_completed_successfully
 
   game-growth-setup:
-    image: game-growth-setup:0.7.1
+    image: game-growth-setup:0.7.4
     build:
       context: *game-growth-source
       dockerfile: deploy/Dockerfile.plugin-setup

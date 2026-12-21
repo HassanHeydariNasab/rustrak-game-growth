@@ -8,6 +8,7 @@ const shared = new Map([
   ['react', 'React'],
   ['react-dom', 'ReactDOM'],
   ['react/jsx-runtime', 'jsxRuntime'],
+  ['@rustrak/ui', 'designSystem'],
 ]);
 
 await build({

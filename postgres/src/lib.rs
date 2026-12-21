@@ -219,10 +219,13 @@ impl Backend {
         let mut client = pool
             .get()
             .map_err(|error| Error::Internal(error.to_string()))?;
-        let schema_exists: bool = client
-            .query_one("SELECT to_regnamespace('game_growth') IS NOT NULL", &[])?
+        let schema_current: bool = client
+            .query_one(
+                "SELECT to_regprocedure('game_growth.supported_platform(text)') IS NOT NULL",
+                &[],
+            )?
             .get(0);
-        if !schema_exists && let Some(config) = &self.schema_admin {
+        if !schema_current && let Some(config) = &self.schema_admin {
             let mut admin = config.connect(NoTls)?;
             let database =
                 "SELECT concat_ws('/', current_database(), inet_server_addr(), inet_server_port())";
@@ -238,6 +241,7 @@ impl Backend {
         let ready: bool = client
             .query_one(
                 "SELECT to_regclass('game_growth.event_receipts') IS NOT NULL
+                AND to_regprocedure('game_growth.supported_platform(text)') IS NOT NULL
                 AND EXISTS (SELECT FROM pg_catalog.pg_attribute
                     WHERE attrelid = to_regclass('game_growth.events')
                       AND attname = 'installer' AND NOT attisdropped)",

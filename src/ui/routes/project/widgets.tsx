@@ -1,3 +1,4 @@
+import { Button, Panel } from '@rustrak/ui';
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { pluginKeys, usePlugin } from '@rustrak/plugin/ui';
@@ -47,34 +48,29 @@ export default function Widgets({ projectId }: { projectId: number }) {
   }
 
   return <div className="gg-stack">
-    <section className="gg-panel gg-widget-board-heading">
-      <header><h2>Analytics widgets</h2><p>Customize this project’s layout. Your widgets are saved in this browser.</p></header>
-      <div className="gg-widget-toolbar">
-        <button type="button" onClick={refresh}>Refresh widgets</button>
-        <button type="button" className="gg-primary" onClick={() => setEditing('add')} disabled={editing !== null}>Build widget</button>
-      </div>
-    </section>
+    <Panel title="Analytics widgets" hint="Customize this project’s layout. Your widgets are saved in this browser." actions={<div className="gg-widget-toolbar">
+        <Button type="button" onClick={refresh}>Refresh widgets</Button>
+        <Button type="button" variant="primary" onClick={() => setEditing('add')} disabled={editing !== null}>Build widget</Button>
+      </div>}>{null}</Panel>
     {saveError && <p role="alert" className="gg-empty">Browser storage is unavailable. Changes may be lost when you leave this tab.</p>}
-    {editing === 'add' && <section className="gg-panel">
+    {editing === 'add' && <Panel title="Add a SQL widget">
       <SqlEditor initial={null} save={save} cancel={() => setEditing(null)} />
-    </section>}
+    </Panel>}
     {!widgets.length && <p className="gg-empty">Add a preset or build a custom widget.</p>}
     <div className="gg-widget-grid">
       {widgets.map(widget => {
         const { title, display } = widget;
         const currentEdit = editing !== 'add' && editing?.id === widget.id ? editing : null;
-        return <section className={'gg-panel' + (display === 'table' ? ' gg-widget-wide' : '')} key={widget.id}>
-          {currentEdit ? <SqlEditor initial={currentEdit} save={save} cancel={() => setEditing(null)} /> : <>
-            <header className="gg-widget-card-header">
-              <h2>{title}</h2>
-              <div className="gg-widget-toolbar">
-                <button type="button" aria-label={'Edit ' + title} onClick={() => setEditing(widget)} disabled={editing !== null}>Edit</button>
-                <button type="button" aria-label={'Remove ' + title} onClick={() => persist(widgets.filter(item => item.id !== widget.id))}>Remove</button>
-              </div>
-            </header>
+        return <div className={display === 'table' ? 'gg-widget-wide' : undefined} key={widget.id}>
+          {currentEdit ? <Panel title="Edit SQL widget">
+            <SqlEditor initial={currentEdit} save={save} cancel={() => setEditing(null)} />
+          </Panel> : <Panel title={title} actions={<div className="gg-widget-toolbar">
+            <Button size="xs" type="button" aria-label={'Edit ' + title} onClick={() => setEditing(widget)} disabled={editing !== null}>Edit</Button>
+            <Button size="xs" type="button" aria-label={'Remove ' + title} onClick={() => persist(widgets.filter(item => item.id !== widget.id))}>Remove</Button>
+          </div>}>
             <SqlResult widget={widget} />
-          </>}
-        </section>;
+          </Panel>}
+        </div>;
       })}
     </div>
   </div>;

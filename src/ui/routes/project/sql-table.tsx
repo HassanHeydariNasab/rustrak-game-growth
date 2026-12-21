@@ -1,3 +1,4 @@
+import { Button } from '@rustrak/ui';
 import * as React from 'react';
 import { useMemo } from 'react';
 import {
@@ -28,9 +29,9 @@ export default function ResultTable({ result }: { result: Result }) {
         <thead>{table.getHeaderGroups().map(group => <tr key={group.id}>{group.headers.map(header => {
           const sort = header.column.getIsSorted();
           return <th key={header.id} scope="col" aria-sort={sort === 'asc' ? 'ascending' : sort === 'desc' ? 'descending' : 'none'}>
-            <button className="gg-text-button" type="button" onClick={header.column.getToggleSortingHandler()}>
+            <Button variant="ghost" size="xs" type="button" onClick={header.column.getToggleSortingHandler()}>
               {flexRender(header.column.columnDef.header, header.getContext())}{sort ? (sort === 'asc' ? ' ↑' : ' ↓') : ''}
-            </button>
+            </Button>
           </th>;
         })}</tr>)}</thead>
         <tbody>{table.getRowModel().rows.map(row => <tr key={row.id}>{row.getVisibleCells().map(cell =>

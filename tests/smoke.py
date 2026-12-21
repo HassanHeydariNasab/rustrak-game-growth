@@ -322,6 +322,31 @@ request("POST", base + "/experiments/state", 204, {"experiment_key": "hints", "s
 paused, _ = request("POST", base + "/config/evaluate", 200, tester, actor=False, headers=key_headers)
 assert paused["assignments"] == {} and paused["values"] == {"show_hints": True}
 
+# Remote board URLs resolve for both platforms, respect targeting and clear on rollback.
+shared = "https://example.test/shared.png"
+specific = "https://example.test/board01.png"
+ads = {"values": {"ad_board_image_url": shared, "ad_board_01_image_url": ""},
+       "rollouts": [{"key": "ad_board_01_image_url", "value": specific, "percent": 100, "platform": "android"}]}
+request("POST", base + "/config/publish", 204, {"expected_revision": 1, "document": ads})
+for platform, override in (("web", ""), ("android", specific)):
+    player = tester | {"platform": platform}
+    resolved, _ = request("POST", base + "/config/evaluate", 200, player, actor=False, headers=key_headers)
+    assert resolved == {"revision": 2, "values": {"ad_board_image_url": shared, "ad_board_01_image_url": override}, "assignments": {}}
+request("POST", base + "/config/publish", 204, {"expected_revision": 2, "document": {"values": {}}})
+cleared, _ = request("POST", base + "/config/evaluate", 200, tester, actor=False, headers=key_headers)
+assert cleared == {"revision": 3, "values": {}, "assignments": {}}
+
+# Star transactions are standard gameplay logs and stay deduplicated on retry.
+for kind, amount, balance in (("earn", 5, 5), ("expense", 3, 2)):
+    transaction = event("stars-" + kind, kind, 0, 3600, currency="stars", amount=amount,
+                        balance=balance, category="challenge" if kind == "earn" else "turf",
+                        subcategory="pack-1" if kind == "earn" else "Plain")
+    collect(transaction)
+    collect(transaction)
+assert sql("""SELECT kind, sum((attributes->'amount'->>'value')::integer) AS total
+              FROM events WHERE kind IN ('earn', 'expense') GROUP BY kind ORDER BY kind""")["rows"] == [
+    {"kind": "earn", "total": 5}, {"kind": "expense", "total": 3}]
+
 # The Godot browser SDK batches logs without an envelope event_id. One
 # trace can contain multiple events, including a recovered session end.
 sdk_items = []
@@ -379,6 +404,39 @@ request("POST", receipt_path, 401, lookup, actor=False)
 other_key = other["dsn"].split("://", 1)[1].split("@", 1)[0]
 assert request("POST", other_base + "/events/receipts", 200, lookup, actor=False,
                headers={"X-Rustrak-Key": other_key})[0] == []
+
+# Native game exports and the editor use their own stable platform IDs.
+platforms = ["editor", "ios", "windows", "macos", "linux", "bsd", "visionos"]
+for platform in platforms:
+    player = {"player_id": "qa-" + platform, "platform": platform, "build": "native-qa"}
+    collect(event("native-" + platform, "session_start", 0, 5,
+                  player_id=player["player_id"], platform=platform, source="native-qa"))
+    resolved, _ = request("POST", base + "/config/evaluate", 200, player, actor=False, headers=key_headers)
+    assert resolved["revision"] == 3
+    assert receipts({"player_id": player["player_id"], "platform": platform,
+                     "event_ids": ["native-" + platform]}) == ["native-" + platform]
+    report, _ = request("GET", base + "/report?platform=" + platform, 200)
+    assert report["active"] == 1 and report["new_players"] == 1, report
+    request("POST", base + "/finance", 204, spend | {"record_id": "native-spend-" + platform, "platform": platform})
+
+editor_config = {"values": {"test": False}, "rollouts": [
+    {"key": "test", "value": True, "percent": 100, "platform": "editor"}
+]}
+request("POST", base + "/config/publish", 204, {"expected_revision": 3, "document": editor_config})
+editor, _ = request("POST", base + "/config/preview", 200, tester | {"platform": "editor"})
+assert editor["values"]["test"] is True
+ios, _ = request("POST", base + "/config/preview", 200, tester | {"platform": "ios"})
+assert ios["values"]["test"] is False
+request("POST", base + "/experiments/create", 204, {
+    "experiment_key": "native_test", "parameter": "native_value", "platform": "windows",
+    "traffic": 100, "control": False, "treatment": True,
+})
+windows = tester | {"platform": "windows"}
+evaluated, _ = request("POST", base + "/config/evaluate", 200, windows, actor=False, headers=key_headers)
+ack, _ = request("POST", base + "/experiments/expose/ack", 200,
+                 {"player": windows} | evaluated["assignments"]["native_value"], actor=False, headers=key_headers)
+assert ack == {"accepted": True}
+request("POST", base + "/config/evaluate", 400, tester | {"platform": "unsupported"}, actor=False, headers=key_headers)
 
 # MCP reuses the same permission-protected SQL route as dashboard widgets.
 if args.preconfigured:

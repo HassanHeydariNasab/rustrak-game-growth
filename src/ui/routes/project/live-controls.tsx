@@ -1,11 +1,13 @@
+import { Button, Input, Panel } from '@rustrak/ui';
+import { PlatformOptions, platformLabel } from './platforms';
 import { useState, type FormEvent } from 'react';
 import { usePluginApi, usePluginMutation, usePluginPermissions } from '@rustrak/plugin/ui';
 
 type Scalar = boolean | number | string;
-type Document = {
-  values: Record<string, Scalar>;
-  rollouts: { key: string; value: Scalar; percent: number; platform?: string; build?: string }[];
-};
+type Rollout = { key: string; value: Scalar; percent: number; platform?: string; build?: string };
+type Document = { values: Record<string, Scalar>; rollouts: Rollout[] };
+type ValueType = 'string' | 'number' | 'boolean';
+type ConfigRow = { key: string; type: ValueType; value: string; rollout?: Omit<Rollout, 'value'> & { value: string } };
 type Revision = { revision: number; document: string; note: string; published_at: number };
 type Player = { player_id: string; platform: string; build: string };
 type Evaluation = { revision: number; values: Record<string, Scalar>; assignments: Record<string, { experiment_key: string; variant: string }> };
@@ -25,13 +27,38 @@ const field = (form: FormData, name: string) => String(form.get(name) ?? '').tri
 
 function Target({ any = false }: { any?: boolean }) {
   return <label>Platform <select aria-label="Target platform" name="platform" defaultValue={any ? '' : 'web'}>
-    {any && <option value="">All platforms</option>}<option value="web">Web</option><option value="android">Android</option>
+    {any && <option value="">All platforms</option>}<PlatformOptions />
   </select></label>;
+}
+
+function configRows(document: Document): ConfigRow[] {
+  return Object.entries(document.values).map(([key, value]) => {
+    const rollout = document.rollouts.find(rule => rule.key === key);
+    return { key, type: typeof value as ValueType, value: String(value), rollout: rollout && { ...rollout, value: String(rollout.value) } };
+  });
+}
+
+function scalar(type: ValueType, value: string): Scalar {
+  if (type === 'boolean') return value === 'true';
+  if (type === 'number') {
+    if (value.trim() === '' || !Number.isFinite(Number(value))) throw new Error('Enter a valid number.');
+    return Number(value);
+  }
+  return value;
+}
+
+function ScalarInput({ type, value, change, writable, label }: { type: ValueType; value: string; change: (value: string) => void; writable: boolean; label: string }) {
+  return type === 'boolean'
+    ? <select aria-label={label} disabled={!writable} value={value} onChange={event => change(event.target.value)}><option>true</option><option>false</option></select>
+    : <Input aria-label={label} type={type === 'number' ? 'number' : 'text'} required={type === 'number'} step="any" value={value} readOnly={!writable} onChange={event => change(event.target.value)} />;
 }
 
 function ConfigEditor({ history, writable }: { history: Revision[]; writable: boolean }) {
   const current = history[0];
-  const [draft, setDraft] = useState(() => json(current ? JSON.parse(current.document) : empty));
+  const [rows, setRows] = useState(() => configRows(current ? JSON.parse(current.document) : empty));
+  function edit(index: number, changes: Partial<ConfigRow>) {
+    setRows(previous => previous.map((row, i) => i === index ? { ...row, ...changes } : row));
+  }
   const [note, setNote] = useState('');
   const [status, setStatus] = useState('');
   const [revision, setRevision] = useState(current?.revision ?? 0);
@@ -42,8 +69,15 @@ function ConfigEditor({ history, writable }: { history: Revision[]; writable: bo
     event.preventDefault();
     setStatus('');
     let document: Document;
-    try { document = JSON.parse(draft); }
-    catch { setStatus('Enter a valid JSON document.'); return; }
+    try {
+      document = {
+        values: Object.fromEntries(rows.map(row => [row.key, scalar(row.type, row.value)])),
+        rollouts: rows.flatMap(row => row.rollout ? [{ ...row.rollout, key: row.key, value: scalar(row.type, row.rollout.value) }] : []),
+      };
+    } catch (error) { setStatus(problem(error)); return; }
+    if (Object.keys(document.values).length !== rows.length || rows.some(({ key }) => !/^[a-z][a-z0-9_]{0,63}$/.test(key))) {
+      setStatus('Each parameter needs a unique lowercase key.'); return;
+    }
     publish.mutate({ expected_revision: revision, document, note }, {
       onSuccess: () => { setStatus('Published revision ' + (revision + 1) + '.'); setRevision(revision + 1); setNote(''); },
     });
@@ -55,46 +89,64 @@ function ConfigEditor({ history, writable }: { history: Revision[]; writable: bo
     preview.mutate({ player_id: field(form, 'player'), platform: field(form, 'platform'), build: field(form, 'build') });
   }
   return <div className="gg-stack">
-    <section className="gg-panel">
-      <header><h2>Remote config</h2><p>Published values apply on the next client fetch. Target a rollout by platform, exact build, and percentage.</p></header>
+    <Panel title="Remote config" hint="Published values apply on the next client fetch. Target a rollout by platform, exact build, and percentage.">
       <form onSubmit={save} className="gg-control-editor">
-        <label>Configuration JSON
-          <textarea value={draft} readOnly={!writable} onChange={event => setDraft(event.target.value)} rows={10} spellCheck={false} />
-        </label>
-        {writable && <><label>Change note <input value={note} onChange={event => setNote(event.target.value)} maxLength={120} /></label>
+        <div className="gg-scroll"><table className="gg-table gg-config-table">
+          <thead><tr><th>Parameter</th><th>Type</th><th>Value</th>{writable && <th>Actions</th>}</tr></thead>
+          <tbody>{rows.map(({ key, type, value, rollout }, index) => <tr key={index}>
+            <td><Input aria-label="Parameter" value={key} readOnly={!writable} required onChange={event => edit(index, { key: event.target.value })} /></td>
+            <td><select aria-label="Value type" value={type} disabled={!writable} onChange={event => {
+              const nextType = event.target.value as ValueType;
+              const next = nextType === 'boolean' ? 'false' : nextType === 'number' ? '0' : value;
+              edit(index, { type: nextType, value: next, rollout: rollout && { ...rollout, value: next } });
+            }}>
+              <option value="string">String</option><option value="number">Number</option><option value="boolean">Boolean</option>
+            </select></td>
+            <td><ScalarInput type={type} label="Value" value={value} change={value => edit(index, { value })} writable={writable} />
+              {rollout ? <details className="gg-example">
+                <summary>Rollout · {rollout.percent}%</summary>
+                <div className="gg-form">
+                  <label>Override <ScalarInput type={type} label="Rollout value" value={rollout.value} writable={writable} change={value => edit(index, { rollout: { ...rollout, value } })} /></label>
+                  <label>Traffic (%) <Input type="number" min="0" max="100" required value={rollout.percent} readOnly={!writable} onChange={event => edit(index, { rollout: { ...rollout, percent: Number(event.target.value) } })} /></label>
+                  <label>Platform <select disabled={!writable} value={rollout.platform ?? ''} onChange={event => edit(index, { rollout: { ...rollout, platform: event.target.value } })}><option value="">All platforms</option><PlatformOptions /></select></label>
+                  <label>Exact build <Input readOnly={!writable} value={rollout.build ?? ''} onChange={event => edit(index, { rollout: { ...rollout, build: event.target.value } })} /></label>
+                  {writable && <Button type="button" onClick={() => edit(index, { rollout: undefined })}>Remove rollout</Button>}
+                </div>
+              </details> : writable && <Button variant="ghost" size="xs" className="gg-add-rollout" type="button" onClick={() => edit(index, { rollout: { key, value, percent: 10 } })}>Add rollout</Button>}
+            </td>
+            {writable && <td><Button type="button" onClick={() => setRows(previous => previous.filter((_, i) => i !== index))}>Remove</Button></td>}
+          </tr>)}</tbody>
+        </table></div>
+        {writable && <Button type="button" disabled={rows.length >= 32} onClick={() => setRows(previous => [...previous, { key: '', type: 'string', value: '' }])}>Add parameter</Button>}
+        {writable && <><label>Change note <Input value={note} onChange={event => setNote(event.target.value)} maxLength={120} /></label>
           <div className="gg-actions gg-control-actions">
-            <button type="button" onClick={() => { setDraft(json(current ? JSON.parse(current.document) : empty)); setRevision(current?.revision ?? 0); setStatus(''); publish.reset(); }}>Reload published revision</button>
-            <button className="gg-primary" type="submit" disabled={publish.isPending}>Publish configuration</button>
+            <Button type="button" onClick={() => { setRows(configRows(current ? JSON.parse(current.document) : empty)); setRevision(current?.revision ?? 0); setStatus(''); publish.reset(); }}>Reload published revision</Button>
+            <Button variant="primary" type="submit" disabled={publish.isPending}>Publish configuration</Button>
           </div></>}
       </form>
       {(status || publish.isError) && <p role="status">{status || problem(publish.error)}</p>}
-      <details className="gg-example"><summary>Configuration example</summary>
-        <pre>{json({ values: { show_hints: false }, rollouts: [{ key: 'show_hints', value: true, percent: 10, platform: 'web', build: '0.2.4' }] })}</pre>
-      </details>
-    </section>
-    <section className="gg-panel">
-      <header><h2>Preview player configuration</h2><p>Check targeting and experiment assignment without recording an exposure.</p></header>
+    </Panel>
+    <Panel title="Preview published configuration" hint="Check targeting and experiment assignment without recording an exposure.">
       <form className="gg-form" onSubmit={check}>
-        <label>Player ID <input name="player" defaultValue="preview-player" required maxLength={96} /></label><Target />
-        <label>Build <input name="build" maxLength={100} placeholder="0.2.4" /></label>
-        <button type="submit" disabled={preview.isPending}>Evaluate</button>
+        <label>Player ID <Input name="player" defaultValue="preview-player" required maxLength={96} /></label><Target />
+        <label>Build <Input name="build" maxLength={100} placeholder="0.2.4" /></label>
+        <Button type="submit" disabled={preview.isPending}>Evaluate</Button>
       </form>
       {preview.isError && <p role="alert">{problem(preview.error)}</p>}
       {preview.data && <pre aria-label="Evaluated configuration">{json(preview.data)}</pre>}
-    </section>
-    <section className="gg-panel">
-      <header><h2>Version history</h2><p>Load an older revision into the editor and publish it to roll back.</p></header>
+    </Panel>
+    <Panel title="Version history" hint="Load an older revision into the editor and publish it to roll back.">
       {history.length ? <div className="gg-scroll"><table className="gg-table">
         <thead><tr><th scope="col">Revision</th><th scope="col">Published</th><th scope="col">Change note</th>{writable && <th scope="col">Actions</th>}</tr></thead>
         <tbody>{history.map(item => <tr key={item.revision}>
           <td>{item.revision}</td><td>{formatTime(item.published_at)}</td><td>{item.note || '—'}</td>
-          {writable && <td><button type="button" onClick={() => {
-            setDraft(json(JSON.parse(item.document))); setRevision(current.revision); setNote('Restore revision ' + item.revision);
+          {writable && <td><Button type="button" onClick={() => {
+            setRows(configRows(JSON.parse(item.document))); setRevision(current.revision); setNote('Restore revision ' + item.revision);
             setStatus('Revision ' + item.revision + ' loaded into the editor.'); publish.reset();
-          }}>Load revision {item.revision}</button></td>}
+          }}>Load revision {item.revision}</Button></td>}
         </tr>)}</tbody>
       </table></div> : <p className="gg-empty">No configuration has been published.</p>}
-    </section>
+    </Panel>
   </div>;
 }
 
@@ -118,20 +170,19 @@ function Experiments({ experiments, outcomes, writable }: { experiments: Experim
   }
 
   return <div className="gg-stack">
-    {writable && <section className="gg-panel">
-      <header><h2>Start an A/B test</h2><p>Eligible players split 50/50. Use a game parameter that already has a safe client default.</p></header>
+    {writable && <Panel title="Start an A/B test" hint="Eligible players split 50/50. Use a game parameter that already has a safe client default.">
       <form className="gg-form" onSubmit={launch}>
-        <label>Experiment key <input name="key" required pattern="[a-z][a-z0-9_]*" maxLength={64} placeholder="first_match_hints" /></label>
-        <label>Game parameter <input name="parameter" required pattern="[a-z][a-z0-9_]*" maxLength={64} placeholder="show_hints" /></label>
+        <label>Experiment key <Input name="key" required pattern="[a-z][a-z0-9_]*" maxLength={64} placeholder="first_match_hints" /></label>
+        <label>Game parameter <Input name="parameter" required pattern="[a-z][a-z0-9_]*" maxLength={64} placeholder="show_hints" /></label>
         <Target any />
-        <label>Exact build <input name="build" maxLength={100} placeholder="All builds" /></label>
-        <label>Eligible traffic (%) <input name="traffic" type="number" min="1" max="100" defaultValue="10" required /></label>
-        <label>Control value <input name="control" required placeholder="false" /></label>
-        <label>Treatment value <input name="treatment" required placeholder="true" /></label>
-        <button className="gg-primary" type="submit" disabled={create.isPending}>Start test</button>
+        <label>Exact build <Input name="build" maxLength={100} placeholder="All builds" /></label>
+        <label>Eligible traffic (%) <Input name="traffic" type="number" min="1" max="100" defaultValue="10" required /></label>
+        <label>Control value <Input name="control" required placeholder="false" /></label>
+        <label>Treatment value <Input name="treatment" required placeholder="true" /></label>
+        <Button variant="primary" type="submit" disabled={create.isPending}>Start test</Button>
       </form>
       {(message || create.isError) && <p role="status">{message || problem(create.error)}</p>}
-    </section>}
+    </Panel>}
     {state.isError && <p role="alert">{problem(state.error)}</p>}
     {!experiments.length && <p className="gg-empty">No experiments yet.</p>}
     {experiments.map(experiment => {
@@ -142,10 +193,8 @@ function Experiments({ experiments, outcomes, writable }: { experiments: Experim
       const total = control + treatment;
       const mismatch = total >= 50 && (control - treatment) ** 2 / total >= 6.635;
       const status = experiment.state[0].toUpperCase() + experiment.state.slice(1);
-      return <section className="gg-panel" key={experiment.experiment_key}>
-        <header><h2>{experiment.experiment_key}</h2>
-          <p>{status} · {experiment.parameter} · {experiment.traffic}% of eligible traffic · {experiment.platform || 'All platforms'}{experiment.build ? ' · ' + experiment.build : ''}</p>
-        </header>
+      return <Panel key={experiment.experiment_key} title={experiment.experiment_key}
+        hint={<>{status} · {experiment.parameter} · {experiment.traffic}% of eligible traffic · {experiment.platform ? platformLabel(experiment.platform) : 'All platforms'}{experiment.build ? ' · ' + experiment.build : ''}</>}>
         {mismatch && <p className="gg-warning" role="status">The exposure split differs from 50/50. Check assignment and delivery before interpreting the results.</p>}
         {total < 50 && <p>Fewer than 50 exposures. Exposure balance is still being measured.</p>}
         <div className="gg-scroll"><table className="gg-table">
@@ -159,17 +208,17 @@ function Experiments({ experiments, outcomes, writable }: { experiments: Experim
         </table></div>
         <p>Rates use players whose full observation window has elapsed.</p>
         {writable && experiment.state !== 'ended' && <div className="gg-actions gg-control-actions">
-          <button type="button" disabled={state.isPending} onClick={() => state.mutate({
+          <Button type="button" disabled={state.isPending} onClick={() => state.mutate({
             experiment_key: experiment.experiment_key, state: experiment.state === 'paused' ? 'running' : 'paused',
-          })}>{experiment.state === 'paused' ? 'Resume test' : 'Pause test'}</button>
+          })}>{experiment.state === 'paused' ? 'Resume test' : 'Pause test'}</Button>
           {ending === experiment.experiment_key
-            ? <><button type="button" onClick={() => setEnding(null)}>Cancel</button>
-              <button type="button" disabled={state.isPending} onClick={() => state.mutate({
+            ? <><Button type="button" onClick={() => setEnding(null)}>Cancel</Button>
+              <Button type="button" disabled={state.isPending} onClick={() => state.mutate({
                 experiment_key: experiment.experiment_key, state: 'ended',
-              }, { onSuccess: () => setEnding(null) })}>Confirm end</button></>
-            : <button type="button" onClick={() => setEnding(experiment.experiment_key)}>End test</button>}
+              }, { onSuccess: () => setEnding(null) })}>Confirm end</Button></>
+            : <Button type="button" onClick={() => setEnding(experiment.experiment_key)}>End test</Button>}
         </div>}
-      </section>;
+      </Panel>;
     })}
   </div>;
 }

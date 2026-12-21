@@ -11,7 +11,7 @@ pub(crate) struct ReceiptRequest {
 
 pub(crate) fn receipts(ctx: &Ctx, Json(input): Json<ReceiptRequest>) -> Result<Json<Vec<String>>> {
     if !identifier(&input.player_id)
-        || !matches!(input.platform.as_str(), "android" | "web")
+        || !supported_platform(&input.platform)
         || !(1..=32).contains(&input.event_ids.len())
         || !input.event_ids.iter().all(|id| identifier(id))
     {
@@ -55,6 +55,13 @@ fn invalid(message: &str) -> Error {
     Error::BadRequest(message.into())
 }
 
+pub(crate) fn supported_platform(value: &str) -> bool {
+    matches!(
+        value,
+        "android" | "web" | "editor" | "ios" | "windows" | "macos" | "linux" | "bsd" | "visionos"
+    )
+}
+
 pub(crate) fn identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 96
@@ -80,7 +87,7 @@ fn event_time(ctx: &Ctx, timestamp: i64, days: i64) -> Result<()> {
 pub(crate) fn record_finance(ctx: &Ctx, Json(record): Json<Finance>) -> Result<NoContent> {
     if !identifier(&record.record_id)
         || (!record.player_id.is_empty() && !identifier(&record.player_id))
-        || !matches!(record.platform.as_str(), "android" | "web")
+        || !supported_platform(&record.platform)
         || !matches!(
             record.kind.as_str(),
             "purchase" | "ad_revenue" | "refund" | "spend"
