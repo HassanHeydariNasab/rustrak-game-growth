@@ -264,6 +264,23 @@ hours AS (
 SELECT now() - (n + 1) * INTERVAL '1 hour' AS hour, n AS total
 FROM hours WHERE n < 720 ORDER BY hour""")
 assert len(month["rows"]) == 720 and not month["truncated"]
+
+# Widget jobs survive the plugin's individual request budget and preserve project scope.
+job = {"id": str(uuid.uuid4()), "sql": "SELECT count(*) AS views FROM events WHERE kind = 'landing_view'"}
+job_path = base + "/widgets/sql/job"
+assert request("POST", job_path, 200, job)[0] == {"pending": True}
+request("POST", job_path, 401, job, actor=False)
+for path, views in [(job_path, 2), (other_base + "/widgets/sql/job", 1)]:
+    deadline = time.monotonic() + 30
+    while True:
+        result = request("POST", path, 200, job)[0]
+        if not result.get("pending"):
+            assert result["rows"] == [{"views": views}]
+            break
+        assert time.monotonic() < deadline, "Widget job did not finish"
+        time.sleep(0.1)
+request("POST", job_path, 400, {**job, "sql": "SELECT 1"})
+
 attributes = request("GET", base + "/widgets/fields", 200)[0]
 assert {"name":"duration_s", "type":"number"} in attributes
 assert {"name":"language", "type":"string"} in attributes

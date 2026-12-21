@@ -64,15 +64,24 @@ export default function SqlResult({ widget, attempt }: { widget: SqlDraft; attem
   const query = useQuery({
     queryKey: pluginKeys.route(ctx, '/widgets/sql', { sql: widget.sql, attempt }),
     queryFn: async ({ signal }): Promise<Result> => {
-      const response = await fetch('/api/projects/' + ctx.projectId + '/plugins/' + ctx.pluginId + '/widgets/sql', {
-        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sql: widget.sql }), signal,
-      });
-      if (!response.ok) {
-        const detail = await response.json().catch(() => null);
-        throw new PluginApiError(response.status, detail?.detail ?? 'Could not run this query.');
+      const id = crypto.randomUUID();
+      const url = '/api/projects/' + ctx.projectId + '/plugins/' + ctx.pluginId + '/widgets/sql/job';
+      const body = JSON.stringify({ id, sql: widget.sql });
+      while (!signal.aborted) {
+        const response = await fetch(url, {
+          method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+          body, signal,
+        });
+        if (!response.ok) {
+          const detail = await response.json().catch(() => null);
+          throw new PluginApiError(response.status, detail?.detail ?? 'Could not run this query.');
+        }
+        const reply: Result | { pending: true } = await response.json();
+        if (!('pending' in reply)) return reply;
+        await new Promise(resolve => setTimeout(resolve, 750));
       }
-      return response.json();
+      signal.throwIfAborted();
+      throw new Error('Query cancelled.');
     },
     retry: false,
   });

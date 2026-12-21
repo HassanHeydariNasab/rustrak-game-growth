@@ -68,6 +68,7 @@ pub struct Json<T>(pub T);
 pub struct Query<T>(pub T);
 pub struct NoContent;
 
+#[derive(Clone)]
 pub struct Response {
     pub status: u16,
     pub headers: Vec<(String, String)>,

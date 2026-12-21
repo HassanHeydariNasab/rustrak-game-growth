@@ -45,8 +45,8 @@ impl Ctx {
         let mut connection = self.client.borrow_mut();
         let mut transaction = connection.build_transaction().read_only(true).start()?;
         transaction.batch_execute(
-            "SET LOCAL statement_timeout = '1400ms';
-             SET LOCAL lock_timeout = '500ms';
+            "SET LOCAL statement_timeout = '5min';
+             SET LOCAL lock_timeout = '0';
              SET LOCAL timezone = 'UTC';
              SET LOCAL standard_conforming_strings = on;
              SET LOCAL search_path = pg_catalog, game_growth;

@@ -121,6 +121,11 @@ fn query(ctx: &Ctx, body: Json<SqlQuery>) -> Result<ProxyJson> {
     json_response(send(ctx, "POST", "/widgets/sql", "", body)?)
 }
 
+#[post("/widgets/sql/job", requires = Perm::Analytics.read())]
+fn query_job(ctx: &Ctx, body: Body) -> Result<ProxyJson> {
+    json_response(send(ctx, "POST", "/widgets/sql/job", "", body.0)?)
+}
+
 #[post("/finance", requires = Perm::Finance.create())]
 fn finance(ctx: &Ctx, body: Body) -> Result<NoContent> {
     empty_response(send(ctx, "POST", "/finance", "", body.0)?)
