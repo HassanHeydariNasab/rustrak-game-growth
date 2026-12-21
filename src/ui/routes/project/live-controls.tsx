@@ -197,10 +197,10 @@ function Experiments({ experiments, outcomes, writable }: { experiments: Experim
         hint={<>{status} · {experiment.parameter} · {experiment.traffic}% of eligible traffic · {experiment.platform ? platformLabel(experiment.platform) : 'All platforms'}{experiment.build ? ' · ' + experiment.build : ''}</>}>
         {mismatch && <p className="gg-warning" role="status">The exposure split differs from 50/50. Check assignment and delivery before interpreting the results.</p>}
         {total < 50 && <p>Fewer than 50 exposures. Exposure balance is still being measured.</p>}
-        <div className="gg-scroll"><table className="gg-table">
+        <div className="gg-scroll" tabIndex={0} aria-label="Scrollable experiment results"><table className="gg-table">
           <thead><tr><th scope="col">Variant</th><th scope="col">Value</th><th scope="col">Exposed</th><th scope="col">Matches observed</th><th scope="col">24h first-match conversion</th><th scope="col">Day 1 return</th></tr></thead>
           <tbody>{arms.map((arm, index) => <tr key={index}>
-            <td>{index ? 'Treatment' : 'Control'}</td><td><code>{index ? experiment.treatment : experiment.control}</code></td>
+            <td>{index ? 'Treatment' : 'Control'}</td><td><code className="gg-experiment-value">{index ? experiment.treatment : experiment.control}</code></td>
             <td>{arm?.exposed ?? 0}</td><td>{arm?.observed ?? 0}</td>
             <td>{rate(arm?.completed ?? 0, arm?.match_eligible ?? 0)} ({arm?.completed ?? 0}/{arm?.match_eligible ?? 0})</td>
             <td>{rate(arm?.returned ?? 0, arm?.d1_eligible ?? 0)} ({arm?.returned ?? 0}/{arm?.d1_eligible ?? 0})</td>

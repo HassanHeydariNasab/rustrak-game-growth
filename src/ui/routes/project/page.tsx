@@ -108,7 +108,7 @@ function Campaigns({ rows, currency, drill }: { rows: Campaign[]; currency: stri
     {!!rows.length && <div className="gg-actions"><Button type="button" onClick={() => downloadCampaigns(rows, currency)}>Download CSV</Button></div>}
     <Table columns={['Campaign', 'New players', 'D1', 'D7', 'Net revenue', 'Spend', 'Cost / new player', 'Period ROAS']}
       rows={rows.map(row => [
-        <Button variant="ghost" type="button" onClick={() => drill(row)}>{campaignLabel(row)}</Button>,
+        <Button className="gg-campaign-label" variant="ghost" type="button" onClick={() => drill(row)}>{campaignLabel(row)}</Button>,
         count(row.players), pct(row.d1), pct(row.d7), money(row.net, currency), money(row.spend, currency),
         money(row.spend === null ? null : ratio(row.spend, row.players), currency),
         pct(ratio(row.net, row.spend ?? 0)),
