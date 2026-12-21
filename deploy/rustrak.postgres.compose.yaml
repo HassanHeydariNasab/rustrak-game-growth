@@ -47,12 +47,12 @@ services:
         condition: service_healthy
 
   rustrak:
-    image: rustrak-mcp:0.40.0
+    image: rustrak-upstream:main
     build:
       context: *game-growth-source
       dockerfile: deploy/Dockerfile.rustrak
       additional_contexts:
-        rustrak-src: https://github.com/HassanHeydariNasab/rustrak.git#codex/plugin-mcp-tools
+        rustrak-src: https://github.com/rustrak/rustrak.git#main
     pull_policy: build
     restart: unless-stopped
     environment:
@@ -114,7 +114,7 @@ services:
         condition: service_completed_successfully
 
   game-growth-setup:
-    image: game-growth-setup:0.7.0
+    image: game-growth-setup:0.7.1
     build:
       context: *game-growth-source
       dockerfile: deploy/Dockerfile.plugin-setup

@@ -1,6 +1,6 @@
 {
   "name": "game-growth",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Campaign attribution, player retention, progression and revenue for games.",
   "license": "MIT",
   "type": "module",
@@ -9,8 +9,8 @@
     "check": "tsc --noEmit"
   },
   "devDependencies": {
-    "@rustrak/plugin": "0.40.0",
-    "@rustrak/ui": "0.40.0",
+    "@rustrak/plugin": "0.40.2",
+    "@rustrak/ui": "0.40.2",
     "@tanstack/react-query": "^5.100.0",
     "@types/react": "^19.0.0",
     "react": "^19.0.0",

@@ -1,4 +1,4 @@
-# rustrak-src is the pinned fork supplied by Compose as a BuildKit context.
+# rustrak-src is upstream Rustrak main supplied by Compose as a BuildKit context.
 FROM node:24-alpine AS dashboard
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH

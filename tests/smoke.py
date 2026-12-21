@@ -393,9 +393,9 @@ mcp_token, _ = request("POST", "/api/tokens", 201, {
     "project_ids": [project["id"]],
 })
 
-def mcp(method, params):
+def mcp(method, params, token=mcp_token["token"]):
     headers = {
-        "Authorization": f"Bearer {mcp_token['token']}",
+        "Authorization": f"Bearer {token}",
         "Accept": "application/json, text/event-stream",
         "MCP-Protocol-Version": "2026-07-28",
         "Mcp-Method": method,
@@ -412,9 +412,15 @@ def mcp(method, params):
     }, actor=False, headers=headers)
     return result["result"]
 
+projects = mcp("tools/call", {"name": "list_projects", "arguments": {}})
+assert not projects.get("isError"), projects
+assert [item["id"] for item in json.loads(projects["content"][0]["text"])["items"]] == [project["id"]]
+
 tool = next(tool for tool in mcp("tools/list", {})["tools"]
             if tool["name"] == "plugin_game-growth__query")
 assert tool["inputSchema"]["properties"]["project_id"]["type"] == "integer"
+assert tool["inputSchema"]["properties"]["sql"]["type"] == "string"
+assert set(tool["inputSchema"]["required"]) == {"project_id", "sql"}
 assert tool["annotations"]["readOnlyHint"]
 
 def mcp_query(project_id, statement):
@@ -429,6 +435,18 @@ assert json.loads(result["content"][0]["text"]) == sql(statement)
 assert mcp_query(other["id"], statement)["isError"]
 assert mcp_query(2147483647, statement)["isError"]
 assert mcp_query(project["id"], "DELETE FROM public.logs")["isError"]
+
+no_analytics, _ = request("POST", "/api/tokens", 201, {
+    "description": "MCP without Game Growth permissions",
+    "permissions": [],
+    "project_ids": [project["id"]],
+})
+assert all(item["name"] != tool["name"] for item in
+           mcp("tools/list", {}, no_analytics["token"])["tools"])
+assert mcp("tools/call", {"name": tool["name"], "arguments": {
+    "project_id": project["id"], "sql": statement,
+}}, no_analytics["token"])["isError"]
+request("DELETE", f"/api/tokens/{no_analytics['id']}", 204)
 request("DELETE", f"/api/tokens/{mcp_token['id']}", 204)
 
 if args.browser_state:

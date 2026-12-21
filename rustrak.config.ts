@@ -2,7 +2,7 @@ import { defineConfig } from '@rustrak/plugin';
 
 export default defineConfig({
   name: 'Game Growth',
-  rustrak: '>=0.40.0',
+  rustrak: '>=0.40.2',
   icon: 'performance',
   network: { allowedHosts: [{ setting: 'backendHost' }] },
   settings: {

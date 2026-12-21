@@ -2,7 +2,7 @@
 # .rustrak/lib.rs, is written by rustrak-plugin from those folders.
 [package]
 name = "game-growth"
-version = "0.7.0"
+version = "0.7.1"
 edition = "2024"
 publish = false
 
@@ -11,7 +11,7 @@ path = ".rustrak/lib.rs"
 crate-type = ["cdylib"]
 
 [dependencies]
-rustrak-plugin = "=0.40.0"
+rustrak-plugin = "=0.40.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 serde_urlencoded = "0.7"
