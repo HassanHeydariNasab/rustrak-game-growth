@@ -107,6 +107,17 @@ impl Ctx {
         Ok(json!({"columns": columns, "rows": rows, "truncated": truncated}))
     }
 
+    pub fn report_snapshot<T>(&self, run: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.client.borrow_mut().batch_execute("BEGIN READ ONLY")?;
+        let settings = self
+            .client
+            .borrow_mut()
+            .batch_execute("SET LOCAL statement_timeout = '5min'");
+        let result = settings.map_err(Error::from).and_then(|()| run());
+        self.client.borrow_mut().batch_execute("ROLLBACK")?;
+        result
+    }
+
     pub fn begin_control_update(&self) -> Result<()> {
         self.client.borrow_mut().batch_execute("BEGIN")?;
         self.client.borrow_mut().query_one(

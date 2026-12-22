@@ -29,9 +29,9 @@ Compose:
 
 After the setup container exits successfully, enable Game Growth for the desired projects in **Settings → Plugins** and grant **Game analytics**, **Game finance** and **Live controls** as appropriate. The service host, port and shared token are configured automatically. `docker compose --env-file deploy/.env -f deploy/rustrak.postgres.compose.yaml logs game-growth-setup` reports installation progress.
 
-When upgrading, retain the existing Compose project name, `postgres_data` and `rustrak_pg_core_data` volumes, database passwords and public Rustrak hostname. The schema initializer applies the current schema transactionally on every run, preserving existing logs, acquisition, configuration and finance tables. Update the database service and rerun the schema initializer together when upgrading. Configure the public reverse proxy to reach Rustrak on port 8080. Remove any older rule forwarding Game Growth paths directly to the database service once the setup succeeds. The service listens privately on port 8081. Plugin HTTP requests have Rustrak's two-second execution budget. Dashboard widgets run SQL in background jobs with a five-minute PostgreSQL statement limit and poll for the result.
+When upgrading, retain the existing Compose project name, `postgres_data` and `rustrak_pg_core_data` volumes, database passwords and public Rustrak hostname. The schema initializer applies the current schema transactionally on every run, preserving existing logs, acquisition, configuration and finance tables. Update the database service and rerun the schema initializer together when upgrading. Configure the public reverse proxy to reach Rustrak on port 8080. Remove any older rule forwarding Game Growth paths directly to the database service once the setup succeeds. The service listens privately on port 8081. Plugin HTTP requests have Rustrak's two-second execution budget. Built-in reports, dashboard widgets and MCP SQL run in background jobs with a five-minute PostgreSQL statement limit and poll for the result.
 
-For development outside Compose, `npm ci`, `npm run check` and `npm run build` produce `dist/game-growth-0.7.6.rtp` using Node.js 24 and Rust with the `wasm32-wasip2` target. Use `deploy/build-postgres-image.sh` to build the Game Growth database service separately.
+For development outside Compose, `npm ci`, `npm run check` and `npm run build` produce `dist/game-growth-0.7.7.rtp` using Node.js 24 and Rust with the `wasm32-wasip2` target. Use `deploy/build-postgres-image.sh` to build the Game Growth database service separately.
 
 ## SQL widgets
 
@@ -48,7 +48,7 @@ Presets include landing views, Android download clicks, landing activity, campai
 
 ## AI via MCP
 
-Enable **Settings → AI assistants (MCP)** and connect an OAuth-capable client to `https://<rustrak-dashboard>/mcp`. The shared tool list includes `plugin_game-growth__query` when the signed-in user has **Game analytics → Read** on an active project. Pass a numeric `project_id` and a read-only `sql` query over `events`. The tool runs the same project-scoped SQL handler as dashboard widgets.
+Enable **Settings → AI assistants (MCP)** and connect an OAuth-capable client to `https://<rustrak-dashboard>/mcp`. The shared tool list includes `plugin_game-growth__query` when the signed-in user has **Game analytics → Read** on an active project. Pass a numeric `project_id`, a read-only `sql` query over `events`, and a fresh UUID as `id`. If the tool returns `{"pending":true}`, poll with the same arguments until it returns the result. The tool runs the same project-scoped SQL handler as dashboard widgets.
 
 The upstream Rustrak Rust plugin SDK exposes MCP tools through the `mcp` route attribute. A WASM plugin exposes an authenticated JSON POST route as a tool. Rustrak checks the caller's project and route permissions before the plugin forwards a query to Game Growth's database service.
 

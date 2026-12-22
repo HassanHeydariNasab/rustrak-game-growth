@@ -170,6 +170,19 @@ assert campaign == {"source": "newsletter", "campaign": "launch", "players": 1, 
                     "net": 12_000_000, "spend": 8_000_000}, campaign
 assert report["finance"]["paying_players"] == 1
 assert report["finance"]["ads"] == 3_000_000 and report["finance"]["refunds"] == 1_000_000
+report_job = {"id": str(uuid.uuid4()), "filters": {"days": 30}}
+report_path = base + "/report/job"
+assert request("POST", report_path, 200, report_job)[0] == {"pending": True}
+request("POST", report_path, 401, report_job, actor=False)
+deadline = time.monotonic() + 30
+while True:
+    result = request("POST", report_path, 200, report_job)[0]
+    if not result.get("pending"):
+        assert result == report, result
+        break
+    assert time.monotonic() < deadline, "Report job did not finish"
+    time.sleep(0.1)
+request("POST", report_path, 400, {**report_job, "filters": {"days": 7}})
 android, _ = request("GET", base + "/report?platform=android", 200)
 assert android["sessions"] == 1 and android["devices"][0]["device"] == "Pixel 8"
 drilled, _ = request("GET", base + "/report?source=newsletter&campaign=launch", 200)
@@ -495,13 +508,18 @@ tool = next(tool for tool in mcp("tools/list", {})["tools"]
             if tool["name"] == "plugin_game-growth__query")
 assert tool["inputSchema"]["properties"]["project_id"]["type"] == "integer"
 assert tool["inputSchema"]["properties"]["sql"]["type"] == "string"
-assert set(tool["inputSchema"]["required"]) == {"project_id", "sql"}
+assert set(tool["inputSchema"]["required"]) == {"project_id", "sql", "id"}
 assert tool["annotations"]["readOnlyHint"]
 
 def mcp_query(project_id, statement):
-    return mcp("tools/call", {"name": tool["name"], "arguments": {
-        "project_id": project_id, "sql": statement,
-    }})
+    arguments = {"project_id": project_id, "sql": statement, "id": str(uuid.uuid4())}
+    deadline = time.monotonic() + 30
+    while True:
+        result = mcp("tools/call", {"name": tool["name"], "arguments": arguments})
+        if result.get("isError") or not json.loads(result["content"][0]["text"]).get("pending"):
+            return result
+        assert time.monotonic() < deadline, "MCP SQL job did not finish"
+        time.sleep(0.1)
 
 statement = "SELECT count(*) AS n FROM events"
 result = mcp_query(project["id"], statement)
@@ -519,7 +537,7 @@ no_analytics, _ = request("POST", "/api/tokens", 201, {
 assert all(item["name"] != tool["name"] for item in
            mcp("tools/list", {}, no_analytics["token"])["tools"])
 assert mcp("tools/call", {"name": tool["name"], "arguments": {
-    "project_id": project["id"], "sql": statement,
+    "project_id": project["id"], "sql": statement, "id": str(uuid.uuid4()),
 }}, no_analytics["token"])["isError"]
 request("DELETE", f"/api/tokens/{no_analytics['id']}", 204)
 request("DELETE", f"/api/tokens/{mcp_token['id']}", 204)

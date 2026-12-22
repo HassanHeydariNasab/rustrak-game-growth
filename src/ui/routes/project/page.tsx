@@ -1,5 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { definePage, type PageProps, usePluginApi, usePluginMutation, usePluginPermissions, usePlugin } from '@rustrak/plugin/ui';
+import { useQuery } from '@tanstack/react-query';
+import { pollAnalyticsJob } from './analytics-job';
+import { definePage, type PageProps, pluginKeys, usePluginMutation, usePluginPermissions, usePlugin } from '@rustrak/plugin/ui';
 import { Button, Input, Panel, Figure, FigureStrip, SettingsHeader, Tabs, Tab as RustrakTab, TabList, TabPanel } from '@rustrak/ui';
 import './growth.css';
 import LiveControls from './live-controls';
@@ -316,9 +318,15 @@ export default function GameGrowth({ projectId }: PageProps<'project'>) {
   const controlsTab = tab === 'Remote config' || tab === 'Experiments';
   const showGrowthFilters = tab !== 'Widgets' && tab !== 'Setup' && !controlsTab;
   const filters = { days, platform, ...(campaign ? { source: campaign.source, campaign: campaign.campaign } : {}) };
-  const report = usePluginApi<Report>('/report', { ...filters, currency });
+  const ctx = usePlugin();
+  const report = useQuery({
+    queryKey: pluginKeys.route(ctx, '/report', { ...filters, currency }),
+    queryFn: ({ signal }) => pollAnalyticsJob<Report>(ctx, '/report/job', { filters: { ...filters, days: Number(days), currency } }, signal),
+    enabled: showGrowthFilters,
+    retry: false,
+  });
   const reportContent = report.isError
-    ? <p className="gg-empty" role="alert">The report could not load. Try refreshing or check your project permissions.</p>
+    ? <p className="gg-empty" role="alert">{report.error.message}</p>
     : report.data ? <ReportContent tab={tab} data={report.data} currency={currency} select={select}
       drill={row => { setCampaign(row); select('Overview'); }} />
     : <p className="gg-empty" role="status">Loading report…</p>;

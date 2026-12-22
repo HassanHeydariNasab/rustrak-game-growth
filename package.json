@@ -1,6 +1,6 @@
 {
   "name": "game-growth",
-  "version": "0.7.6",
+  "version": "0.7.7",
   "description": "Campaign attribution, player retention, progression and revenue for games.",
   "license": "MIT",
   "type": "module",

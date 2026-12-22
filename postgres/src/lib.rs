@@ -150,6 +150,7 @@ static ROUTES: &[Route] = &[
         access: Access::Analytics,
         handler: |ctx, search, _| Ok(report::report(ctx, query(search)?)?.into_response()),
     },
+    post!("/report/job", Analytics, report::background),
     get!("/controls", controls::controls),
     get!("/widgets/fields", widget_sql::fields),
     post!("/widgets/sql", Analytics, widget_sql::run),
@@ -276,6 +277,12 @@ impl Backend {
         };
         let mut response = self
             .run(route, project, search, data)
+            .map_err(|error| match error {
+                Error::Internal(detail) => {
+                    Error::Internal(format!("{method} {path} project {project}: {detail}"))
+                }
+                error => error,
+            })
             .unwrap_or_else(Error::into_response);
         response
             .headers

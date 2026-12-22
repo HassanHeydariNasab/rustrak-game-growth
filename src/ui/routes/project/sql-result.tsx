@@ -1,8 +1,9 @@
 import { useEffect, useState, type ComponentType } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { PluginApiError, pluginKeys, publicUrl, usePlugin } from '@rustrak/plugin/ui';
+import { pluginKeys, publicUrl, usePlugin } from '@rustrak/plugin/ui';
 import type { SqlDraft } from './sql-presets';
 import Table from './report-table';
+import { pollAnalyticsJob } from './analytics-job';
 import { formatColumnLabel, formatSqlValue } from './sql-result-format';
 
 export type Cell = string | number | boolean | null | Cell[] | { [name: string]: Cell };
@@ -63,26 +64,7 @@ export default function SqlResult({ widget, attempt }: { widget: SqlDraft; attem
   const ctx = usePlugin();
   const query = useQuery({
     queryKey: pluginKeys.route(ctx, '/widgets/sql', { sql: widget.sql, attempt }),
-    queryFn: async ({ signal }): Promise<Result> => {
-      const id = crypto.randomUUID();
-      const url = '/api/projects/' + ctx.projectId + '/plugins/' + ctx.pluginId + '/widgets/sql/job';
-      const body = JSON.stringify({ id, sql: widget.sql });
-      while (!signal.aborted) {
-        const response = await fetch(url, {
-          method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-          body, signal,
-        });
-        if (!response.ok) {
-          const detail = await response.json().catch(() => null);
-          throw new PluginApiError(response.status, detail?.detail ?? 'Could not run this query.');
-        }
-        const reply: Result | { pending: true } = await response.json();
-        if (!('pending' in reply)) return reply;
-        await new Promise(resolve => setTimeout(resolve, 750));
-      }
-      signal.throwIfAborted();
-      throw new Error('Query cancelled.');
-    },
+    queryFn: ({ signal }) => pollAnalyticsJob<Result>(ctx, '/widgets/sql/job', { sql: widget.sql }, signal),
     retry: false,
   });
   if (query.isError) return <p className="gg-empty" role="alert">{query.error.message}</p>;

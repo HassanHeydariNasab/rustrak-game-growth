@@ -1,5 +1,5 @@
 WITH RECURSIVE
-scope AS (
+scope AS NOT MATERIALIZED (
   SELECT ?1 AS project, ?2 AS start_at, ?3 AS end_at, ?4 AS platform,
          ?5 AS currency, ?6 AS source, ?7 AS campaign, utc_today() AS today
 ),
@@ -12,8 +12,8 @@ game_events AS MATERIALIZED (
     g.browser, g.build, g.category, g.status,
     (g.attributes->'telemetry.match'->'value' = 'true'::jsonb) AS is_match
   FROM scope s JOIN events g ON g.project_id = s.project
-  LEFT JOIN acquisition a ON g.project_id = a.project_id AND g.platform = a.platform AND g.player_id = a.player_id
-  WHERE g.event_source = 'gameplay' AND g.occurred_at >= to_timestamp(s.start_at) AND g.occurred_at < to_timestamp(s.end_at)
+  LEFT JOIN acquisition a ON s.source IS NOT NULL AND g.project_id = a.project_id AND g.platform = a.platform AND g.player_id = a.player_id
+  WHERE g.event_source = 'gameplay' AND g.kind IN ('session_start', 'session_end', 'progression') AND g.occurred_at >= to_timestamp(s.start_at) AND g.occurred_at < to_timestamp(s.end_at)
     AND (s.platform IS NULL OR g.platform = s.platform)
     AND (s.source IS NULL OR (coalesce(a.source,'') = s.source AND COALESCE(a.campaign,'') = s.campaign))
 ),
