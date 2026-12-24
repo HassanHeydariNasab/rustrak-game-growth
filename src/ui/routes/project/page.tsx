@@ -24,7 +24,7 @@ type Report = {
   cohorts: { day: string; players: number; d1: Retention; d7: Retention; d30: Retention }[];
   campaigns: Campaign[];
   devices: { platform: string; device: string; os: string; browser: string; build: string; players: number; sessions: number }[];
-  levels: { level: string; started: number; completed: number; failed: number }[];
+  levels: { category: string; result: string; count: number }[];
   finance: { purchases: number; ads: number; refunds: number; spend: number | null; paying_players: number; purchase_records: number; records: number };
 };
 
@@ -72,7 +72,7 @@ function Activity({ trend }: { trend: Report['trend'] }) {
 function Funnel({ newPlayers, firstMatchPlayers }: { newPlayers: number; firstMatchPlayers: number }) {
   const steps = [
     { label: 'First session', players: newPlayers },
-    { label: 'First match completed', players: firstMatchPlayers },
+    { label: 'First match ended', players: firstMatchPlayers },
   ];
   return <Panel title="First-match funnel" hint="New players who reached each step in order during the selected period.">
     <ol className="gg-funnel">{steps.map(({ label, players }, index) => {
@@ -222,7 +222,7 @@ function Setup({ projectId }: { projectId: string | number }) {
     <Panel title="Sentry SDK" hint="Initialize the Sentry SDK with the project DSN and enable logs.">
       <Copy text={origin + '/api/' + projectId + '/envelope/'} />
       <p className="gg-note">The Godot adapter (godot/game_growth.gd) maintains the player ID, session ID and a persistent outbox until Rustrak confirms receipt. In Logs, filter by <code>telemetry.source:gameplay</code>.</p>
-      <p className="gg-note">For virtual currency, send <code>earn</code> and <code>expense</code> with the standard gameplay fields plus currency, positive amount, resulting balance, category and subcategory. Record successful transactions only.</p>
+      <p className="gg-note">For virtual currency, send <code>earn</code> and <code>expense</code> with the standard gameplay fields plus currency, positive amount, resulting balance, reason and item. Record successful transactions only.</p>
     </Panel>
     <Panel title="Plugin API" hint="Public game routes use the DSN public key in the X-Rustrak-Key header and accept JSON.">
       <pre>{'Content-Type: application/json\nX-Rustrak-Key: <DSN public key>'}</pre>
@@ -268,8 +268,8 @@ function ReportContent({ tab, data, currency, select, drill }: {
   if (tab === 'Progression') return <div className="gg-stack">
     <Funnel newPlayers={data.new_players} firstMatchPlayers={data.first_match_players} />
     <Panel title="Progression by category">
-      <Table columns={['Category', 'Starts', 'Completions', 'Failures']} rows={data.levels.map(row =>
-        [row.level, count(row.started), count(row.completed), count(row.failed)])} empty="No progression events in this period." />
+      <Table columns={['Category', 'Result', 'Count']} rows={data.levels.map(row =>
+        [row.category, row.result, count(row.count)])} empty="No progression events in this period." />
     </Panel>
   </div>;
   if (tab === 'Devices') return <Panel title="Device and build breakdown" hint="Top 50 combinations. A player can count under multiple device or build combinations.">
@@ -302,7 +302,7 @@ function ReportContent({ tab, data, currency, select, drill }: {
       <span>No sessions match this view.</span><Button type="button" onClick={() => select('Setup')}>Connect your game</Button>
     </div>}
     <div className="gg-split"><Activity trend={data.trend} /><Funnel newPlayers={data.new_players} firstMatchPlayers={data.first_match_players} /></div>
-    <Panel title="Match engagement" hint="Players who completed a match and the total number of completions.">
+    <Panel title="Match engagement" hint="Players with a match result and the total number of match results.">
       <div className="gg-pairs"><span><strong>{count(data.match_players)}</strong> {data.match_players === 1 ? 'player' : 'players'}</span><span><strong>{count(data.matches)}</strong> {data.matches === 1 ? 'match' : 'matches'}</span></div>
     </Panel>
   </div>;

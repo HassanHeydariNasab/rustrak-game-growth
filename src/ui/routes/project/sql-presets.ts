@@ -169,18 +169,15 @@ GROUP BY 1, 2, 3
 ORDER BY active_players DESC, device, country, language`,
   },
   matchOutcomes: {
-    title: 'Match attempts by category', display: 'bar',
-    sql: `SELECT coalesce(category, 'Unspecified') AS category,
-  count(DISTINCT attempt_id) FILTER (WHERE status = 'START') AS started,
-  count(DISTINCT attempt_id) FILTER (WHERE status = 'COMPLETE') AS completed,
-  count(DISTINCT attempt_id) FILTER (WHERE status = 'FAIL') AS abandoned
+    title: 'Match results by category', display: 'table',
+    sql: `SELECT category, result, count(*) AS count
 FROM events
-WHERE event_source = 'gameplay' AND kind = 'progression'
-  AND (attributes->'telemetry.match'->'value' = 'true'::jsonb)
+WHERE event_source = 'gameplay'
+  AND attributes->'telemetry.match'->'value' = 'true'::jsonb
+  AND category <> '' AND result <> ''
   AND ${recentEvents}
-GROUP BY 1
-ORDER BY started DESC
-LIMIT 20`,
+GROUP BY category, result
+ORDER BY category, count DESC, result`,
   },
   playtime: {
     title: 'Average playtime by platform', display: 'bar',

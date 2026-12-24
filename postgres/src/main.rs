@@ -28,6 +28,7 @@ const ANALYTICS_RESULT_TTL: Duration = Duration::from_secs(120);
 type JobKey = (i32, String);
 struct AnalyticsJob {
     input: JobInput,
+    transformation: String,
     result: Option<(Instant, game_growth_backend::Response)>,
 }
 
@@ -79,6 +80,23 @@ async fn dispatch(
     if project <= 0 {
         return StatusCode::NOT_FOUND.into_response();
     }
+    let transformation = match req.headers().get("x-game-growth-transformation") {
+        None => String::new(),
+        Some(header) => match header
+            .to_str()
+            .ok()
+            .and_then(game_growth_backend::decode_transformation)
+        {
+            Some(rules) => rules,
+            None => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    axum::Json(serde_json::json!({"detail": "Event transformation must be one SELECT over event"})),
+                )
+                    .into_response();
+            }
+        },
+    };
     let (parts, body) = req.into_parts();
     let Ok(body) = to_bytes(body, MAX_REQUEST).await else {
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
@@ -86,7 +104,7 @@ async fn dispatch(
     if matches!(route.as_str(), "widgets/sql/job" | "report/job")
         && parts.method == axum::http::Method::POST
     {
-        return analytics_job(app, project, &route, &body);
+        return analytics_job(app, project, &route, &body, transformation);
     }
     let Ok(permit) = app.calls.clone().try_acquire_owned() else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -99,6 +117,7 @@ async fn dispatch(
             Some(project as u64),
             parts.uri.query().unwrap_or_default(),
             &body,
+            &transformation,
         )
     })
     .await;
@@ -121,7 +140,13 @@ fn backend_response(reply: game_growth_backend::Response) -> Response {
 
 // Each poll is short enough for Rustrak's fixed plugin execution budget.
 // Only the background worker holds a database connection while the SQL runs.
-fn analytics_job(app: App, project: i32, route: &str, body: &[u8]) -> Response {
+fn analytics_job(
+    app: App,
+    project: i32,
+    route: &str,
+    body: &[u8],
+    transformation: String,
+) -> Response {
     let invalid = || {
         (
             StatusCode::BAD_REQUEST,
@@ -158,7 +183,7 @@ fn analytics_job(app: App, project: i32, route: &str, body: &[u8]) -> Response {
     });
     let pending = || axum::Json(serde_json::json!({"pending": true})).into_response();
     if let Some(job) = jobs.get(&key) {
-        if job.input != input {
+        if job.input != input || job.transformation != transformation {
             return invalid();
         }
         return job
@@ -189,6 +214,7 @@ fn analytics_job(app: App, project: i32, route: &str, body: &[u8]) -> Response {
         key.clone(),
         AnalyticsJob {
             input,
+            transformation: transformation.clone(),
             result: None,
         },
     );
@@ -200,7 +226,14 @@ fn analytics_job(app: App, project: i32, route: &str, body: &[u8]) -> Response {
         let backend = app.backend.clone();
         let data = serde_json::to_vec(&data).unwrap();
         let reply = tokio::task::spawn_blocking(move || {
-            backend.call("POST", path, Some(project as u64), "", &data)
+            backend.call(
+                "POST",
+                path,
+                Some(project as u64),
+                "",
+                &data,
+                &transformation,
+            )
         })
         .await
         .unwrap_or_else(|_| game_growth_backend::Response {

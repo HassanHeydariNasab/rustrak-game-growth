@@ -9,7 +9,7 @@ outcomes AS (
       EXISTS (
         SELECT 1 FROM events g
         WHERE g.project_id = p.project_id AND g.platform = p.platform AND g.player_id = p.player_id
-          AND g.event_source = 'gameplay' AND g.kind = 'progression' AND g.status = 'COMPLETE'
+          AND g.event_source = 'gameplay' AND g.result IS NOT NULL
           AND (g.attributes->'telemetry.match'->'value' = 'true'::jsonb)
           AND g.occurred_at >= to_timestamp(p.created_at) AND g.occurred_at < to_timestamp(p.created_at + 86400)
       ) AS observed,

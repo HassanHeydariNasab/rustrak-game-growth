@@ -439,18 +439,11 @@ func _restore_web_events() -> void:
 			_forget_event(event.event_id)
 
 
-func progression(status: String, category: String, value: Variant = null,
-		result: Variant = null, subcategory: Variant = null, attempt_id := "",
-		previous_session := "", attributes := {}) -> void:
+func progression(status: String, category: String, subcategory: Variant = null,
+		attempt_id := "", previous_session := "", attributes := {}) -> void:
 	var details: Dictionary = attributes.duplicate()
-	var optional_attempt: Variant = attempt_id
-	if attempt_id.is_empty():
-		optional_attempt = null
-	details.merge({
-		"status": status, "category": category, "value": value,
-		"result": result, "subcategory": subcategory,
-		"attempt_id": optional_attempt,
-	}, true)
+	details.merge({"status": status, "category": category, "subcategory": subcategory,
+		"attempt_id": attempt_id}, true)
 	_track("progression", details, previous_session)
 
 
@@ -459,16 +452,18 @@ func tutorial_event(kind: String) -> void:
 		_track(kind)
 
 
-func level_started(level_id: String, subcategory: Variant = null) -> void:
-	progression("START", level_id, null, null, subcategory)
+func level_started(level_id: String, subcategory: Variant = null) -> String:
+	var attempt_id := _id()
+	progression("START", level_id, subcategory, attempt_id)
+	return attempt_id
 
 
-func level_completed(level_id: String, subcategory: Variant = null) -> void:
-	progression("COMPLETE", level_id, null, null, subcategory)
+func level_completed(level_id: String, attempt_id: String, duration_s: int, subcategory: Variant = null) -> void:
+	progression("END", level_id, subcategory, attempt_id, "", {"result": "LEVEL_PASS", "duration_s": duration_s})
 
 
-func level_failed(level_id: String, subcategory: Variant = null) -> void:
-	progression("FAIL", level_id, null, null, subcategory)
+func level_failed(level_id: String, attempt_id: String, duration_s: int, subcategory: Variant = null) -> void:
+	progression("END", level_id, subcategory, attempt_id, "", {"result": "LEVEL_FAIL", "duration_s": duration_s})
 
 
 ## Stops collection and clears local queued data and the generated player ID.
@@ -536,10 +531,12 @@ func _event(kind: String, session: String) -> Dictionary:
 	payload.merge({
 		"event_id": _id(), "player_id": _player_id, "session_id": session,
 		"platform": _platform, "kind": kind, "occurred_at": int(Time.get_unix_time_from_system()),
-		"source": _source, "campaign": _campaign, "build": _build, "duration_s": 0,
+		"source": _source, "campaign": _campaign, "build": _build,
 		"app.platform": _platform, "telemetry.source": "gameplay",
 		"sentry.environment": _context.get("sentry.environment", "production"),
 	}, true)
+	if kind in ["session_start", "session_end"]:
+		payload["duration_s"] = 0
 	payload.merge({"device": _device, "os": _os, "browser": _browser, "country": _country, "language": _language})
 	return payload
 
@@ -647,8 +644,9 @@ func _valid_event(event: Variant, earliest: int) -> bool:
 			return false
 	# Restore integer attributes after the JSON round trip.
 	event["occurred_at"] = int(event.occurred_at)
-	var duration = event.get("duration_s", 0)
-	event["duration_s"] = int(duration) if (duration is int or duration is float) and is_finite(float(duration)) else 0
+	if event.has("duration_s"):
+		var duration = event.duration_s
+		event["duration_s"] = int(duration) if (duration is int or duration is float) and is_finite(float(duration)) else 0
 	return true
 
 

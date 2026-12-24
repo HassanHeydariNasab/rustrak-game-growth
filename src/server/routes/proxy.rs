@@ -39,8 +39,19 @@ fn send(
     }
     let url =
         format!("http://{host}:{port}/api/projects/{project}/plugins/game-growth{path}{query}");
-    let response = ctx
-        .fetch(method, &url)
+    let mut request = ctx.fetch(method, &url);
+    let transformation = settings.event_transformation_sql.trim();
+    if !transformation.is_empty()
+        && (path.starts_with("/widgets/") || matches!(path, "/report" | "/report/job" | "/controls"))
+    {
+        if transformation.len() > 4096 {
+            return Err(Error::BadRequest("Event transformation exceeds 4096 bytes".into()));
+        }
+        let encoded = serde_urlencoded::to_string([("sql", transformation)])
+            .map_err(|_| Error::BadRequest("Invalid event transformation".into()))?;
+        request = request.header("x-game-growth-transformation", &encoded);
+    }
+    let response = request
         .header("authorization", &format!("Bearer {token}"))
         .header("content-type", "application/json")
         .body(body)

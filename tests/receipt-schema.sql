@@ -64,3 +64,58 @@ DO $$ BEGIN
         AND game_growth.supported_platform('visionos');
     ASSERT NOT game_growth.supported_platform('unsupported');
 END $$;
+
+-- Legacy and current progression can share a report, with project-scoped read-time SQL.
+INSERT INTO public.logs(project_id,body,attributes)
+SELECT project_id, 'progression', jsonb_build_object(
+    'telemetry.source', jsonb_build_object('value', 'gameplay'),
+    'platform', jsonb_build_object('value', 'web'),
+    'event_id', jsonb_build_object('value', event_id),
+    'session_id', jsonb_build_object('value', 'session'),
+    'player_id', jsonb_build_object('value', 'player'),
+    'build', jsonb_build_object('value', build),
+    'status', jsonb_build_object('value', status),
+    'result', jsonb_build_object('value', result),
+    'legacy_score', jsonb_build_object('type','integer','value',2),
+    'value', jsonb_build_object('value', 4))
+FROM (VALUES (1,'legacy','old','FAIL','Abandoned'),
+             (2,'legacy','old','FAIL','Abandoned'),
+             (1,'current','new','END','PLAYER_WINS')) e(project_id,event_id,build,status,result);
+BEGIN;
+SET LOCAL ROLE game_growth;
+SELECT set_config('game_growth.project_id', '1', true);
+SELECT set_config('game_growth.transformation', $sql$
+    SELECT CASE WHEN attributes->'build'->>'value' = 'old' THEN
+        (attributes - 'legacy_score' - 'value') || jsonb_build_object(
+            'status', '{"value":"END"}'::jsonb, 'result', '{"value":"ABANDONED"}'::jsonb,
+            'left_score', attributes->'legacy_score')
+        ELSE attributes END AS attributes
+    FROM event
+$sql$, true);
+DO $$ BEGIN
+    ASSERT (SELECT status = 'END' AND result = 'ABANDONED' AND value IS NULL
+             AND attributes->'left_score'->>'value' = '2' AND NOT (attributes ? 'legacy_score')
+             FROM game_growth.events WHERE project_id = 1 AND event_id = 'legacy');
+    ASSERT (SELECT status = 'FAIL' FROM game_growth.events WHERE project_id = 2 AND event_id = 'legacy');
+    ASSERT (SELECT status = 'END' AND result = 'PLAYER_WINS' FROM game_growth.events WHERE event_id = 'current');
+END $$;
+ROLLBACK;
+DO $$ BEGIN
+    ASSERT (SELECT status = 'FAIL' AND result = 'Abandoned' AND value = 4
+             FROM game_growth.events WHERE project_id = 1 AND event_id = 'legacy');
+END $$;
+
+
+-- Exercise the actual Football Mess paste-in example.
+\set football_mess_sql `cat readme/football-mess-transformation.sql`
+BEGIN;
+SET LOCAL ROLE game_growth_reader;
+SELECT set_config('game_growth.project_id', '1', true);
+SELECT set_config('game_growth.transformation', rtrim(:'football_mess_sql', E';\n\r '), true);
+DO $$ BEGIN
+    ASSERT (SELECT status = 'END' AND result = 'ABANDONED'
+             FROM game_growth.events WHERE event_id = 'legacy');
+    ASSERT (SELECT status = 'END' AND result = 'PLAYER_WINS'
+             FROM game_growth.events WHERE event_id = 'current');
+END $$;
+ROLLBACK;

@@ -31,7 +31,7 @@ After the setup container exits successfully, enable Game Growth for the desired
 
 When upgrading, retain the existing Compose project name, `postgres_data` and `rustrak_pg_core_data` volumes, database passwords and public Rustrak hostname. The schema initializer applies the current schema transactionally on every run, preserving existing logs, acquisition, configuration and finance tables. Update the database service and rerun the schema initializer together when upgrading. Configure the public reverse proxy to reach Rustrak on port 8080. Remove any older rule forwarding Game Growth paths directly to the database service once the setup succeeds. The service listens privately on port 8081. Plugin HTTP requests have Rustrak's two-second execution budget. Built-in reports, dashboard widgets and MCP SQL run in background jobs with a five-minute PostgreSQL statement limit and poll for the result.
 
-For development outside Compose, `npm ci`, `npm run check` and `npm run build` produce `dist/game-growth-0.7.7.rtp` using Node.js 24 and Rust with the `wasm32-wasip2` target. Use `deploy/build-postgres-image.sh` to build the Game Growth database service separately.
+For development outside Compose, `npm ci`, `npm run check` and `npm run build` produce `dist/game-growth-0.7.8.rtp` using Node.js 24 and Rust with the `wasm32-wasip2` target. Use `deploy/build-postgres-image.sh` to build the Game Growth database service separately.
 
 ## SQL widgets
 
@@ -70,10 +70,11 @@ if enabled:
 
 # Call these from the corresponding gameplay hooks.
 var match_attributes := {"telemetry.match": true}
-GameGrowth.progression("START", "ranked", null, null, null, attempt_id, "", match_attributes)
-GameGrowth.progression("COMPLETE", "ranked", 4, "Win", null, attempt_id, "", match_attributes)
-GameGrowth.level_started("level-1")
-GameGrowth.level_completed("level-1")
+GameGrowth.progression("START", "ranked", null, attempt_id, "", match_attributes)
+var outcome := match_attributes.merged({"duration_s": 48, "result": "PLAYER_WINS", "left_score": 1, "right_score": 3})
+GameGrowth.progression("END", "ranked", null, attempt_id, "", outcome)
+var level_attempt := GameGrowth.level_started("level-1")
+GameGrowth.level_completed("level-1", level_attempt, 23)
 GameGrowth.end_session()
 ```
 
@@ -101,12 +102,18 @@ Required fields are `event_id`, `player_id`, `session_id`, `platform` (`android`
 | --- | --- |
 | `session_start` | A player starts playing. Include campaign, build, and device metadata where available. The Godot adapter includes `sentry.environment` from the supplied context (default `production`) in every gameplay log. |
 | `session_end` | A session ends. Include its elapsed playtime in `duration_s`. The Godot adapter carries over `sentry.environment` from the session start. |
-| `progression` | A gameplay attempt starts or ends. Include `status` (`START`, `FAIL`, or `COMPLETE`) and a nonempty `category`. Optional fields are the numeric `value` and the strings `result` and `subcategory`. |
+| `progression` | A gameplay attempt starts or ends. Include `status` (`START` or `END`), `category`, and `attempt_id`. Include `result` and elapsed `duration_s` on `END`. Use optional `subcategory` and separate score fields where applicable. |
 | `earn`, `expense` | A committed virtual-currency credit or debit. Include `currency`, `amount`, `balance`, `category` and `subcategory`. |
 
 Send level starts and outcomes as `progression` with the stable level ID as `category`. The Godot level helpers take any `subcategory` string as an optional second argument. The Progression report counts starts, completions, and failures by category regardless of subcategory.
 
-Send match starts, completions and abandons as `progression` with the boolean attribute `telemetry.match` set to `true`. Reuse the same `attempt_id` for the start and outcome, including across visits. The first-match funnel counts records with `status:COMPLETE`.
+Send match starts, completions and abandons as `progression` with the boolean attribute `telemetry.match` set to `true`. Reuse the same `attempt_id` for the start and outcome, including across visits. The first-match funnel counts match events with a result.
+
+### Transform older builds
+
+In the project's Game Growth plugin settings, paste a read-only SELECT into **Event transformation SQL**. The view supplies a single-row relation named `event` with `kind` and `attributes` (the typed Sentry JSON object). Return exactly one row and name the transformed JSON object `attributes`. Use `CASE` to target old builds or values and return the original attributes for other events.
+
+See the [Football Mess transformation](readme/football-mess-transformation.sql) for progression outcomes and wallet field renames. The editor accepts up to 4,096 bytes. Clear it to restore raw analytics. The SQL setting starts empty on upgrade from the JSON editor; paste a SQL transformation for the project after upgrading. The transformation runs when analytics reads the view and leaves stored logs and receipts intact. Progression groups events with a category and result, regardless of event kind or status.
 
 Games can send custom typed attributes, including JSON arrays and objects. The Godot SDK serializes arrays and dictionaries from `progression()` as JSON strings. Direct envelopes support nested JSON. In SQL, use `attributes->'field_name'->'value'` to preserve the JSON type.
 
@@ -148,7 +155,7 @@ The reporting design draws on [GameAnalytics cohorts and progression](https://do
 
 ### Virtual currency
 
-Use the Sentry log messages `earn` and `expense` via the standard gameplay event contract. Include every shared player, session, platform, build and attribution field. Additional attributes are `currency` (for example, `stars`), positive integer `amount`, resulting `balance`, `category` and `subcategory` identifying the source or purchased item. Record an earn or expense only after it is committed; do not send another event for retries or free re-equips. These virtual-currency events are available in Logs and the widgets SQL dataset through their typed attributes.
+Use the Sentry log messages `earn` and `expense` via the standard gameplay event contract. Include every shared player, session, platform, build and attribution field. Additional attributes are `currency` (for example, `stars`), positive integer `amount`, resulting `balance`, `reason` and `item` identifying the source or purchased item. Record an earn or expense only after it is committed; do not send another event for retries or free re-equips. These virtual-currency events are available in Logs and the widgets SQL dataset through their typed attributes.
 
 ## Live controls
 

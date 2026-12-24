@@ -178,6 +178,20 @@ fn body<T: DeserializeOwned>(input: &[u8]) -> Result<Json<T>> {
         .map_err(|_| Error::BadRequest("invalid JSON body".into()))
 }
 
+pub fn decode_transformation(header: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Setting {
+        sql: String,
+    }
+
+    let Setting { sql } = serde_urlencoded::from_str(header).ok()?;
+    if sql.len() > 4096 {
+        return None;
+    }
+    widget_sql::validate_transformation(&sql).ok()
+}
+
 pub struct Backend {
     config: postgres::Config,
     pool: OnceLock<PgPool>,
@@ -223,7 +237,7 @@ impl Backend {
             .map_err(|error| Error::Internal(error.to_string()))?;
         let schema_current: bool = client
             .query_one(
-                "SELECT to_regprocedure('game_growth.supported_platform(text)') IS NOT NULL",
+                "SELECT to_regprocedure('game_growth.apply_event_sql(bigint,text,jsonb)') IS NOT NULL",
                 &[],
             )?
             .get(0);
@@ -243,7 +257,7 @@ impl Backend {
         let ready: bool = client
             .query_one(
                 "SELECT to_regclass('game_growth.event_receipts') IS NOT NULL
-                AND to_regprocedure('game_growth.supported_platform(text)') IS NOT NULL
+                AND to_regprocedure('game_growth.apply_event_sql(bigint,text,jsonb)') IS NOT NULL
                 AND EXISTS (SELECT FROM pg_catalog.pg_attribute
                     WHERE attrelid = to_regclass('game_growth.events')
                       AND attname = 'installer' AND NOT attisdropped)",
@@ -265,6 +279,7 @@ impl Backend {
         project: Option<u64>,
         search: &str,
         data: &[u8],
+        transformation: &str,
     ) -> Response {
         let Some(route) = ROUTES
             .iter()
@@ -276,7 +291,7 @@ impl Backend {
             return Response::empty(404);
         };
         let mut response = self
-            .run(route, project, search, data)
+            .run(route, project, search, data, transformation)
             .map_err(|error| match error {
                 Error::Internal(detail) => {
                     Error::Internal(format!("{method} {path} project {project}: {detail}"))
@@ -290,10 +305,23 @@ impl Backend {
         response
     }
 
-    fn run(&self, route: &Route, project: u64, search: &str, data: &[u8]) -> Result<Response> {
+    fn run(
+        &self,
+        route: &Route,
+        project: u64,
+        search: &str,
+        data: &[u8],
+        transformation: &str,
+    ) -> Result<Response> {
         let pool = self.pool.get().ok_or(Error::Unavailable)?;
         let connection = pool.get().map_err(|_| Error::Unavailable)?;
-        let ctx = Ctx::new(project, connection);
+        let ctx = Ctx::new(project, connection, transformation);
+        if route.path == "/report/job"
+            || (!transformation.is_empty()
+                && matches!(route.path, "/report" | "/controls" | "/widgets/fields"))
+        {
+            return ctx.report_snapshot(|| (route.handler)(&ctx, search, data));
+        }
         if !matches!(route.access, Access::Controls) {
             return (route.handler)(&ctx, search, data);
         }

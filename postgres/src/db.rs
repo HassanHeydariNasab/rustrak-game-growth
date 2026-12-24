@@ -17,12 +17,14 @@ pub type PgPool = Pool<PostgresConnectionManager<NoTls>>;
 pub struct Ctx {
     project: u64,
     client: RefCell<Connection>,
+    transformation: String,
 }
 
 impl Ctx {
-    pub fn new(project: u64, client: Connection) -> Self {
+    pub fn new(project: u64, client: Connection, transformation: &str) -> Self {
         Self {
             project,
+            transformation: transformation.to_owned(),
             client: RefCell::new(client),
         }
     }
@@ -53,8 +55,9 @@ impl Ctx {
              SET LOCAL ROLE game_growth_reader;",
         )?;
         transaction.query_one(
-            "SELECT set_config('game_growth.project_id', $1, true)",
-            &[&project],
+            "SELECT set_config('game_growth.project_id', $1, true),
+                    set_config('game_growth.transformation', $2, true)",
+            &[&project, &self.transformation],
         )?;
         let statement = transaction.prepare(sql).map_err(widget_error)?;
         if !statement.params().is_empty() {
@@ -87,7 +90,7 @@ impl Ctx {
             _ => ROW_LIMIT,
         };
         let bounded = format!(
-            "SELECT to_jsonb(result) FROM ({sql}) AS result LIMIT {}",
+            "SELECT to_jsonb(result.*) FROM ({sql}) AS result LIMIT {}",
             limit + 1
         );
         let result = transaction.query(&bounded, &[]).map_err(widget_error)?;
@@ -109,11 +112,17 @@ impl Ctx {
 
     pub fn report_snapshot<T>(&self, run: impl FnOnce() -> Result<T>) -> Result<T> {
         self.client.borrow_mut().batch_execute("BEGIN READ ONLY")?;
-        let settings = self
-            .client
-            .borrow_mut()
-            .batch_execute("SET LOCAL statement_timeout = '5min'");
-        let result = settings.map_err(Error::from).and_then(|()| run());
+        let result = (|| {
+            let mut client = self.client.borrow_mut();
+            client.batch_execute("SET LOCAL statement_timeout = '5min'")?;
+            client.query_one(
+                "SELECT set_config('game_growth.project_id', $1, true),
+                        set_config('game_growth.transformation', $2, true)",
+                &[&self.project.to_string(), &self.transformation],
+            )?;
+            drop(client);
+            run()
+        })();
         self.client.borrow_mut().batch_execute("ROLLBACK")?;
         result
     }
@@ -174,7 +183,7 @@ impl Db<'_> {
         decode: impl Fn(Value) -> Result<T>,
     ) -> Result<Vec<T>> {
         let (sql, values) = bind(sql, &args);
-        let sql = format!("SELECT to_jsonb(result) FROM ({sql}) AS result");
+        let sql = format!("SELECT to_jsonb(result.*) FROM ({sql}) AS result");
         self.client
             .borrow_mut()
             .query(&sql, &values)?

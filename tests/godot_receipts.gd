@@ -31,7 +31,7 @@ func _run() -> void:
 	# Run with an isolated XDG_DATA_HOME or a disposable Godot project.
 	var growth := _client()
 	growth.begin_session()
-	growth.progression("START", "level", null, null, null, "attempt")
+	growth.progression("START", "level", null, "attempt")
 	growth.tutorial_event("tutorial_start")
 	growth.tutorial_event("tutorial_complete")
 	growth.end_session()
@@ -70,7 +70,7 @@ func _run() -> void:
 	# Offline bursts beyond one HTTP batch never evict valid pending events.
 	growth.begin_session()
 	for i in range(75):
-		growth.progression("COMPLETE", "level-%d" % i)
+		growth.progression("END", "level-%d" % i, null, str(i), "", {"result": "LEVEL_PASS", "duration_s": 1})
 	growth.end_session()
 	var count := growth._unconfirmed.size()
 	assert(count == 78)

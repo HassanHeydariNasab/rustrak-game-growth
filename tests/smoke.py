@@ -129,7 +129,7 @@ collect(event("match-fail", "progression", -3, 30, session_id="session-7", statu
 collect(event("other-progression", "progression", -10, 45, status="COMPLETE",
               category="Practice", subcategory="challenge", modifiers=["bonus"], attempt_id="practice-attempt"))
 collect(event("level-in", "progression", -10, 50, status="START", category="level-1", subcategory="chapter-a"))
-collect(event("level-out", "progression", -10, 60, status="COMPLETE", category="level-1", subcategory="bonus-route"))
+collect(event("level-out", "custom_outcome", -10, 60, status="CUSTOM", result="LEVEL_PASS", category="level-1", subcategory="bonus-route"))
 collect(event("level-failed", "progression", -10, 70, status="FAIL", category="level-1"))
 collect(event("ended", "session_end", -10, 190, duration_s=180))
 collect(event("android", "session_start", -3, 10, platform="android", player_id="player-2",
@@ -158,13 +158,12 @@ report, _ = request("GET", base + "/report", 200)
 assert report["active"] == 3 and report["new_players"] == 3 and report["sessions"] == 5, report
 assert report["ended_sessions"] == 1 and report["play_seconds"] == 180, report
 assert (report["d1"], report["d7"], report["d30"]) == (0.5, 1.0, None), report
-assert {row["level"]: (row["started"], row["completed"], row["failed"]) for row in report["levels"]} == {
-    "level-1": (1, 1, 1),
-    "ranked": (1, 1, 0),
-    "solo": (0, 0, 1),
-    "Practice": (0, 1, 0),
+assert {(row["category"], row["result"]): row["count"] for row in report["levels"]} == {
+    ("ranked", "Win"): 1,
+    ("solo", "Abandoned"): 1,
+    ("level-1", "LEVEL_PASS"): 1,
 }, report
-assert report["matches"] == report["match_players"] == report["first_match_players"] == 1, report
+assert report["matches"] == 2 and report["match_players"] == report["first_match_players"] == 1, report
 campaign = next(row for row in report["campaigns"] if row["source"] == "newsletter")
 assert campaign == {"source": "newsletter", "campaign": "launch", "players": 1, "d1": 1.0, "d7": 1.0,
                     "net": 12_000_000, "spend": 8_000_000}, campaign
@@ -343,7 +342,7 @@ request("POST", base + "/experiments/expose", 204, exposure, actor=False, header
 controls, _ = request("GET", base + "/controls", 200)
 assert controls["outcomes"][0]["exposed"] == 1
 collect(event("experiment-match", "progression", 0, int(time.time()) - day,
-              player_id=tester["player_id"], status="COMPLETE", category="Two player",
+              player_id=tester["player_id"], status="END", result="RIGHT_WINS", category="Two player",
               subcategory="practice", modifiers=["bonus"], attempt_id="experiment-match-attempt",
               **{"telemetry.match": True}))
 controls, _ = request("GET", base + "/controls", 200)
