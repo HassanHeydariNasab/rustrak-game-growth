@@ -17,14 +17,12 @@ pub type PgPool = Pool<PostgresConnectionManager<NoTls>>;
 pub struct Ctx {
     project: u64,
     client: RefCell<Connection>,
-    transformation: String,
 }
 
 impl Ctx {
-    pub fn new(project: u64, client: Connection, transformation: &str) -> Self {
+    pub fn new(project: u64, client: Connection) -> Self {
         Self {
             project,
-            transformation: transformation.to_owned(),
             client: RefCell::new(client),
         }
     }
@@ -55,9 +53,8 @@ impl Ctx {
              SET LOCAL ROLE game_growth_reader;",
         )?;
         transaction.query_one(
-            "SELECT set_config('game_growth.project_id', $1, true),
-                    set_config('game_growth.transformation', $2, true)",
-            &[&project, &self.transformation],
+            "SELECT set_config('game_growth.project_id', $1, true)",
+            &[&project],
         )?;
         let statement = transaction.prepare(sql).map_err(widget_error)?;
         if !statement.params().is_empty() {
@@ -112,17 +109,11 @@ impl Ctx {
 
     pub fn report_snapshot<T>(&self, run: impl FnOnce() -> Result<T>) -> Result<T> {
         self.client.borrow_mut().batch_execute("BEGIN READ ONLY")?;
-        let result = (|| {
-            let mut client = self.client.borrow_mut();
-            client.batch_execute("SET LOCAL statement_timeout = '5min'")?;
-            client.query_one(
-                "SELECT set_config('game_growth.project_id', $1, true),
-                        set_config('game_growth.transformation', $2, true)",
-                &[&self.project.to_string(), &self.transformation],
-            )?;
-            drop(client);
-            run()
-        })();
+        let settings = self
+            .client
+            .borrow_mut()
+            .batch_execute("SET LOCAL statement_timeout = '5min'");
+        let result = settings.map_err(Error::from).and_then(|()| run());
         self.client.borrow_mut().batch_execute("ROLLBACK")?;
         result
     }

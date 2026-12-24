@@ -25,10 +25,6 @@
       "label": "Database service port",
       "description": "HTTP port of the private Game Growth service."
     },
-    "eventTransformationSql": {
-      "label": "Event transformation",
-      "description": "Read-only SQL for older builds. Edit multiline SQL in the Event transformation editor."
-    },
     "backendToken": {
       "label": "Database service token",
       "description": "The shared GAME_GROWTH_BACKEND_TOKEN configured on the database service."

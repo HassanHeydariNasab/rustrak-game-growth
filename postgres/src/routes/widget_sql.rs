@@ -95,14 +95,6 @@ fn source_offset(sql: &str, location: Location) -> Result<usize> {
 }
 
 pub(crate) fn validate_sql(sql: &str) -> Result<String> {
-    validate_select(sql, "events")
-}
-
-pub(crate) fn validate_transformation(sql: &str) -> Result<String> {
-    validate_select(sql, "event")
-}
-
-fn validate_select(sql: &str, relation: &str) -> Result<String> {
     if sql.len() > MAX_SQL {
         return Err(Error::BadRequest(
             "SQL must be 12,000 bytes or fewer".into(),
@@ -134,7 +126,7 @@ fn validate_select(sql: &str, relation: &str) -> Result<String> {
         return Err(Error::BadRequest("Enter one SELECT query".into()));
     }
     let mut validator = Validator {
-        relations: HashSet::from([relation.into()]),
+        relations: HashSet::from(["events".into()]),
     };
     if let ControlFlow::Break(reason) = query.visit(&mut validator) {
         return Err(Error::BadRequest(reason.into()));
@@ -179,7 +171,7 @@ impl Visitor for Validator {
             }
             for cte in &with.cte_tables {
                 let alias = cte.alias.name.value.to_ascii_lowercase();
-                if alias.starts_with("pg_") || matches!(alias.as_str(), "event" | "events") {
+                if alias.starts_with("pg_") || alias == "events" {
                     return ControlFlow::Break("Use a different CTE name");
                 }
                 self.relations.insert(alias);
@@ -279,17 +271,7 @@ impl Visitor for Validator {
 
 #[cfg(test)]
 mod tests {
-    use super::{validate_sql, validate_transformation};
-
-    #[test]
-    fn validates_football_mess_transformation() {
-        let sql = include_str!("../../../examples/football-mess-transformation.sql");
-        assert!(validate_transformation(sql).is_ok());
-        assert!(validate_transformation("SELECT attributes FROM events").is_err());
-        assert!(
-            validate_transformation("SELECT current_setting('game_growth.project_id')").is_err()
-        );
-    }
+    use super::validate_sql;
 
     #[test]
     fn preserves_query_source() {

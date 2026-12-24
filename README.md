@@ -33,7 +33,7 @@ After the setup container exits successfully, enable Game Growth for the desired
 
 When upgrading, retain the existing Compose project name, `postgres_data` and `rustrak_pg_core_data` volumes, database passwords and public Rustrak hostname. The schema initializer applies the current schema transactionally on every run, preserving existing logs, acquisition, configuration and finance tables. Update the database service and rerun the schema initializer together when upgrading. Configure the public reverse proxy to reach Rustrak on port 8080. Remove any older rule forwarding Game Growth paths directly to the database service once the setup succeeds. The service listens privately on port 8081. Plugin HTTP requests have Rustrak's two-second execution budget. Built-in reports, dashboard widgets and MCP SQL run in background jobs with a five-minute PostgreSQL statement limit and poll for the result.
 
-For development outside Compose, `npm ci`, `npm run check` and `npm run build` produce `dist/game-growth-0.7.8.rtp` using Node.js 24 and Rust with the `wasm32-wasip2` target. Use `deploy/build-postgres-image.sh` to build the Game Growth database service separately.
+For development outside Compose, `npm ci`, `npm run check` and `npm run build` produce `dist/game-growth-0.7.9.rtp` using Node.js 24 and Rust with the `wasm32-wasip2` target. Use `deploy/build-postgres-image.sh` to build the Game Growth database service separately.
 
 ## SQL widgets
 
@@ -107,15 +107,13 @@ Required fields are `event_id`, `player_id`, `session_id`, `platform` (`android`
 | `progression` | A gameplay attempt starts or ends. Include `status` (`START` or `END`), `category`, and `attempt_id`. Include `result` and elapsed `duration_s` on `END`. Use optional `subcategory` and separate score fields where applicable. |
 | `earn`, `expense` | A committed virtual-currency credit or debit. Include `currency`, `amount`, `balance`, `category` and `subcategory`. |
 
-Send level starts and outcomes as `progression` with the stable level ID as `category`. The Godot level helpers take any `subcategory` string as an optional second argument. The Progression report counts starts, completions, and failures by category regardless of subcategory.
+Send level starts and outcomes as `progression` with the stable level ID as `category`. The Godot level helpers take any `subcategory` string as an optional second argument. The Progression report counts each result by category, regardless of subcategory.
 
 Send match starts, completions and abandons as `progression` with the boolean attribute `telemetry.match` set to `true`. Reuse the same `attempt_id` for the start and outcome, including across visits. The first-match funnel counts match events with a result.
 
 ### Transform older builds
 
-In the project's Game Growth plugin settings, paste a read-only SELECT into **Event transformation SQL**. The view supplies a single-row relation named `event` with `kind` and `attributes` (the typed Sentry JSON object). Return exactly one row and name the transformed JSON object `attributes`. Use `CASE` to target old builds or values and return the original attributes for other events.
-
-See the [Football Mess transformation](examples/football-mess-transformation.sql) for progression outcomes and wallet field renames. The editor accepts up to 4,096 bytes. Clear it to restore raw analytics. The SQL setting starts empty on upgrade from the JSON editor; paste a SQL transformation for the project after upgrading. The transformation runs when analytics reads the view and leaves stored logs and receipts intact. Progression groups events with a category and result, regardless of event kind or status.
+The analytics view reads only logs whose typed `game_growth.finalized` attribute is true. Ingestion receipts are available before finalization. Run the project’s finalization job before applying the updated view, and keep the job running for new logs. Game-specific migrations run separately from Game Growth. Deploy Game Growth 0.7.9, backend 0.7.5 and schema 0.7.3 to remove the earlier view-time transformation and its settings editor. The Football Mess migration script lives in the [Fingerball deployment directory](https://github.com/HassanHeydariNasab/fingerball/tree/main/deployment).
 
 Games can send custom typed attributes, including JSON arrays and objects. The Godot SDK serializes arrays and dictionaries from `progression()` as JSON strings. Direct envelopes support nested JSON. In SQL, use `attributes->'field_name'->'value'` to preserve the JSON type.
 

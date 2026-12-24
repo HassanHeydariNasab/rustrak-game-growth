@@ -97,6 +97,7 @@ def collect(item, expected=200, target=project, event_source="gameplay"):
                   for name, value in item.items() if value is not None}
     attributes["app.platform"] = attributes["platform"]
     attributes["telemetry.source"] = {"type": "string", "value": event_source}
+    attributes["game_growth.finalized"] = {"type": "boolean", "value": True}
     payload = {"items": [{"timestamp": item["occurred_at"], "trace_id": delivery_id,
                           "level": "info", "body": item["kind"], "attributes": attributes}]}
     envelope = "\n".join(json.dumps(part) for part in (

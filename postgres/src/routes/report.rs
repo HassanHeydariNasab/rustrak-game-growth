@@ -55,5 +55,5 @@ pub(crate) fn report(ctx: &Ctx, Query(filters): Query<Filters>) -> Result<Json<V
 }
 
 pub(crate) fn background(ctx: &Ctx, Json(filters): Json<Filters>) -> Result<Json<Value>> {
-    report(ctx, Query(filters))
+    ctx.report_snapshot(|| report(ctx, Query(filters)))
 }

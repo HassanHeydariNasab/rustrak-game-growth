@@ -134,8 +134,10 @@ BEGIN
     RETURN NULL;
 END;
 $$;
-CREATE OR REPLACE TRIGGER game_growth_first_session AFTER INSERT ON public.logs FOR EACH ROW
-    WHEN (NEW.body = 'session_start' AND NEW.attributes->'telemetry.source'->>'value' = 'gameplay')
+CREATE OR REPLACE TRIGGER game_growth_first_session AFTER INSERT OR UPDATE OF attributes ON public.logs
+    FOR EACH ROW WHEN (NEW.body = 'session_start'
+        AND NEW.attributes->'telemetry.source'->>'value' = 'gameplay'
+        AND NEW.attributes->'game_growth.finalized'->'value' = 'true'::jsonb)
     EXECUTE FUNCTION capture_first_session();
 
 GRANT USAGE ON SCHEMA game_growth TO game_growth;
@@ -150,26 +152,6 @@ END $$;
 GRANT game_growth_reader TO game_growth;
 GRANT USAGE ON SCHEMA game_growth TO game_growth_reader;
 
--- Apply the validated, project-specific SELECT to one event at a time.
-CREATE OR REPLACE FUNCTION apply_event_sql(project bigint, event_kind text, fields jsonb)
-RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path = pg_catalog AS $$
-DECLARE
-    statement text := nullif(current_setting('game_growth.transformation', true), '');
-    transformed jsonb;
-BEGIN
-    IF statement IS NULL OR project::text IS DISTINCT FROM current_setting('game_growth.project_id', true) THEN
-        RETURN fields;
-    END IF;
-    EXECUTE 'WITH event AS (SELECT $1 AS kind, $2 AS attributes)
-        SELECT output.attributes FROM (' || statement || E'\n) AS output'
-        INTO STRICT transformed USING event_kind, fields;
-    IF jsonb_typeof(transformed) IS DISTINCT FROM 'object' THEN
-        RAISE EXCEPTION 'Event transformation must return a JSON object as attributes';
-    END IF;
-    RETURN transformed;
-END;
-$$;
-
 -- A single event dataset for reports and read-only project SQL.
 -- The restricted role can only see the project selected by the backend.
 CREATE OR REPLACE VIEW events WITH (security_barrier = true) AS
@@ -183,6 +165,7 @@ WITH candidates AS (
         attributes->'session_id'->>'value' AS session_id
     FROM public.logs
     WHERE attributes->'telemetry.source'->>'value' IN ('landing', 'gameplay')
+      AND attributes->'game_growth.finalized'->'value' = 'true'::jsonb
       AND (current_user <> 'game_growth_reader'
            OR project_id = nullif(current_setting('game_growth.project_id', true), '')::bigint)
 ), deduplicated AS (
@@ -238,23 +221,25 @@ SELECT e.project_id, e.id, e.event_id, e.kind, e.event_source,
        e.attributes->'page_path'->>'value' AS page_path,
        e.attributes->'target_path'->>'value' AS target_path,
        CASE e.event_source WHEN 'gameplay' THEN left(coalesce(e.attributes->'build'->>'value', ''), 120) ELSE e.attributes->'build'->>'value' END AS build,
-       left(payload.attributes->'category'->>'value', 120) AS category,
-       left(payload.attributes->'subcategory'->>'value', 120) AS subcategory,
-       payload.attributes->'status'->>'value' AS status,
-       CASE WHEN payload.attributes->'attempt_id'->>'value' ~ '^[A-Za-z0-9_:.-]{1,96}$'
-            THEN payload.attributes->'attempt_id'->>'value' END AS attempt_id,
-       CASE WHEN payload.attributes->'duration_s'->>'value' ~ '^[0-9]{1,5}$'
-            THEN least((payload.attributes->'duration_s'->>'value')::bigint, 86400)
+       left(e.attributes->'category'->>'value', 120) AS category,
+       left(e.attributes->'subcategory'->>'value', 120) AS subcategory,
+       e.attributes->'status'->>'value' AS status,
+       CASE WHEN e.attributes->'attempt_id'->>'value' ~ '^[A-Za-z0-9_:.-]{1,96}$'
+            THEN e.attributes->'attempt_id'->>'value' END AS attempt_id,
+       CASE WHEN e.attributes->'duration_s'->>'value' ~ '^[0-9]{1,5}$'
+            THEN least((e.attributes->'duration_s'->>'value')::bigint, 86400)
             ELSE 0 END AS duration_s,
-       CASE WHEN jsonb_typeof(payload.attributes->'value'->'value') = 'number'
-            THEN (payload.attributes->'value'->>'value')::numeric END AS value,
-       CASE WHEN current_user <> 'game_growth_reader' OR pg_column_size(payload.attributes) <= 16384
-            THEN payload.attributes END AS attributes,
-       left(payload.attributes->'result'->>'value', 120) AS result
+       CASE WHEN jsonb_typeof(e.attributes->'value'->'value') = 'number'
+            THEN (e.attributes->'value'->>'value')::numeric END AS value,
+       CASE WHEN current_user <> 'game_growth_reader' OR pg_column_size(e.attributes) <= 16384
+            THEN e.attributes END AS attributes,
+       left(e.attributes->'result'->>'value', 120) AS result
 FROM normalized e
-CROSS JOIN LATERAL (SELECT apply_event_sql(e.project_id, e.kind, e.attributes) AS attributes OFFSET 0) payload
 LEFT JOIN acquisition a ON e.event_source = 'gameplay'
     AND a.project_id = e.project_id AND a.platform = e.platform AND a.player_id = e.player_id;
+
+DROP FUNCTION IF EXISTS apply_event_sql(bigint, text, jsonb);
+DROP FUNCTION IF EXISTS transform_event(bigint, text, jsonb);
 
 GRANT SELECT ON events TO game_growth, game_growth_reader;
 
