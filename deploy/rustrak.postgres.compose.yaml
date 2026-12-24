@@ -118,6 +118,14 @@ services:
       game-growth:
         condition: service_healthy
 
+  game-growth-deployment:
+    image: *postgres-image
+    restart: "no"
+    entrypoint: ["/bin/true"]
+    depends_on:
+      game-growth-setup:
+        condition: service_completed_successfully
+
 volumes:
   postgres_data:
   rustrak_pg_core_data:

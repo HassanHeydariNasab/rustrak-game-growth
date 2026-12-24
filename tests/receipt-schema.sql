@@ -107,7 +107,7 @@ END $$;
 
 
 -- Exercise the actual Football Mess paste-in example.
-\set football_mess_sql `cat readme/football-mess-transformation.sql`
+\set football_mess_sql `cat examples/football-mess-transformation.sql`
 BEGIN;
 SET LOCAL ROLE game_growth_reader;
 SELECT set_config('game_growth.project_id', '1', true);

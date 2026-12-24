@@ -283,7 +283,7 @@ mod tests {
 
     #[test]
     fn validates_football_mess_transformation() {
-        let sql = include_str!("../../../readme/football-mess-transformation.sql");
+        let sql = include_str!("../../../examples/football-mess-transformation.sql");
         assert!(validate_transformation(sql).is_ok());
         assert!(validate_transformation("SELECT attributes FROM events").is_err());
         assert!(

@@ -26,7 +26,15 @@ def request(method, path, token, data=None):
             body = response.read()
             return json.loads(body) if body else None
     except urllib.error.HTTPError as error:
-        raise RuntimeError(f"Rustrak {method} {path} returned HTTP {error.code}") from None
+        detail = ""
+        if isinstance(data, bytes):
+            try:
+                payload = json.loads(error.read(4096))
+                detail = payload.get("error", {}).get("message") or payload.get("detail", "")
+            except (ValueError, AttributeError):
+                pass
+        suffix = f": {detail}" if isinstance(detail, str) and detail else ""
+        raise RuntimeError(f"Rustrak {method} {path} returned HTTP {error.code}{suffix}") from None
 
 
 def version(value):
@@ -46,16 +54,14 @@ def main():
     bundled_version = plugin["version"]
 
     plugins = request("GET", "/api/plugins", token)
-    installed = next((p for p in plugins if p["id"] == plugin_id), None)
-    if installed and version(installed["version"]) > version(bundled_version):
+    installed_version = next((p["version"] for p in plugins if p["id"] == plugin_id), None)
+    print(f"{plugin_id}: installed {installed_version or 'none'}, bundled {bundled_version}", flush=True)
+    if installed_version and version(installed_version) > version(bundled_version):
         raise RuntimeError(
-            f"Installed {plugin_id} {installed['version']} is newer than bundled {bundled_version}"
+            f"Installed {plugin_id} {installed_version} is newer than bundled {bundled_version}"
         )
-    if not installed or installed["version"] != bundled_version:
+    if installed_version != bundled_version:
         request("POST", "/api/settings/plugins?approve=true", token, BUNDLE.read_bytes())
-        print(f"Installed {plugin_id} {bundled_version}")
-    else:
-        print(f"{plugin_id} {bundled_version} already installed")
 
     request("PUT", f"/api/settings/plugins/{plugin_id}/settings", token, {
         "backendHost": "game-growth",
@@ -63,7 +69,11 @@ def main():
         "backendToken": service_token,
     })
     request("PUT", "/api/settings/mcp", token, {"enabled": True})
-    print("Game Growth database service configured; MCP enabled.")
+    installed = request("GET", "/api/plugins", token)
+    running_version = next((p["version"] for p in installed if p["id"] == plugin_id), None)
+    if running_version != bundled_version:
+        raise RuntimeError(f"Expected {plugin_id} {bundled_version}; Rustrak reports {running_version or 'not installed'}")
+    print(f"Verified {plugin_id} {running_version}; database service configured and MCP enabled.")
 
 
 if __name__ == "__main__":
