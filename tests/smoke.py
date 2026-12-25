@@ -164,7 +164,8 @@ assert {(row["category"], row["result"]): row["count"] for row in report["levels
     ("solo", "Abandoned"): 1,
     ("level-1", "LEVEL_PASS"): 1,
 }, report
-assert report["matches"] == 2 and report["match_players"] == report["first_match_players"] == 1, report
+assert report["matches"] == 2 and report["match_players"] == 1, report
+assert "first_match_players" not in report, report
 campaign = next(row for row in report["campaigns"] if row["source"] == "newsletter")
 assert campaign == {"source": "newsletter", "campaign": "launch", "players": 1, "d1": 1.0, "d7": 1.0,
                     "net": 12_000_000, "spend": 8_000_000}, campaign

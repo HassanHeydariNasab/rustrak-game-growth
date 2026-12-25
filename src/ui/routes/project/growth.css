@@ -30,7 +30,6 @@
 .gg-stack > section > header { overflow-wrap: anywhere; }
 .gg-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 184px), 1fr)); }
 .gg-empty { padding: 16px; border: 1px solid var(--border-subtle); border-radius: var(--radius-2xl); background: var(--surface); color: var(--fg-subtle); }
-.gg-split { display: grid; gap: 16px; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
 .gg-start { display: flex; gap: 12px; align-items: center; }
 .gg-chart-summary { display: flex; align-items: baseline; gap: 10px; color: var(--fg-subtle); margin: 4px 0 12px; flex-wrap: wrap; }
 .gg-chart-summary strong { font-size: var(--text-numeric-lg); color: var(--fg); }
@@ -39,10 +38,6 @@
 .gg-chart button span { display: block; width: 100%; border-radius: var(--radius-2xs) var(--radius-2xs) 0 0; background: var(--chart-muted); }
 .gg-chart button.gg-selected-bar span { background: var(--chart-1); }
 .gg-chart-axis { display: flex; justify-content: space-between; margin-top: 6px; color: var(--fg-subtle); font-size: 12px; }
-.gg-funnel { padding: 0; margin: 0; display: grid; gap: 10px; list-style: none; }
-.gg-funnel li > div:first-child { display: flex; justify-content: space-between; gap: 10px; }
-.gg-meter { background: var(--surface-selected); height: 7px; border-radius: 4px; margin: 5px 0 3px; }
-.gg-meter span { display: block; background: var(--chart-1); height: 100%; border-radius: inherit; }
 .gg-scroll { min-width: 0; max-width: 100%; overflow-x: auto; margin-top: 10px; }
 .gg-table { width: 100%; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; }
 .gg-table th { font-weight: var(--text-column--font-weight); color: var(--fg-subtle); white-space: nowrap; background: var(--surface-selected); }
@@ -61,7 +56,6 @@
 .gg-pairs strong { font-size: var(--text-numeric); color: var(--fg); }
 .gg .gg-note { margin-top: 12px; }
 @media(max-width: 760px) {
-  .gg-split { grid-template-columns: minmax(0, 1fr); }
 }
 .gg-control-editor { display: grid; gap: 12px; }
 .gg-config-table td { vertical-align: top; }

@@ -18,7 +18,7 @@ game_events AS MATERIALIZED (
     AND (s.source IS NULL OR (coalesce(a.source,'') = s.source AND COALESCE(a.campaign,'') = s.campaign))
 ),
 ended_matches AS (
-  SELECT platform, player_id, occurred_at
+  SELECT platform, player_id
   FROM game_events WHERE is_match AND result IS NOT NULL
 ),
 new_players AS MATERIALIZED (
@@ -90,10 +90,6 @@ SELECT json_build_object(
   'd1', (SELECT avg(d1::integer) FROM retained),
   'd7', (SELECT avg(d7::integer) FROM retained),
   'd30', (SELECT avg(d30::integer) FROM retained),
-  'first_match_players', (SELECT count(*) FROM (
-    SELECT e.platform,e.player_id FROM ended_matches e JOIN new_players n USING(platform,player_id)
-    WHERE e.occurred_at >= n.first_seen GROUP BY e.platform,e.player_id
-  )),
   'trend', coalesce((SELECT json_agg(json_build_object(
     'day', to_char(to_timestamp(day) AT TIME ZONE 'UTC', 'YYYY-MM-DD'), 'active', coalesce(active,0), 'sessions', coalesce(sessions,0),
     'new_players', coalesce(players,0)

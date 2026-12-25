@@ -19,7 +19,6 @@ type Campaign = { source: string; campaign: string; players: number; d1: Retenti
 type Report = {
   today: number; active: number; new_players: number; sessions: number; ended_sessions: number;
   play_seconds: number; match_players: number; matches: number; d1: Retention; d7: Retention; d30: Retention;
-  first_match_players: number;
   trend: { day: string; active: number; sessions: number; new_players: number }[];
   cohorts: { day: string; players: number; d1: Retention; d7: Retention; d30: Retention }[];
   campaigns: Campaign[];
@@ -66,23 +65,6 @@ function Activity({ trend }: { trend: Report['trend'] }) {
       </button>)}
     </div>
     {trend.length > 1 && <div className="gg-chart-axis"><span>{dateLabel(trend[0].day)}</span><span>{dateLabel(trend[trend.length - 1].day)}</span></div>}
-  </Panel>;
-}
-
-function Funnel({ newPlayers, firstMatchPlayers }: { newPlayers: number; firstMatchPlayers: number }) {
-  const steps = [
-    { label: 'First session', players: newPlayers },
-    { label: 'First match ended', players: firstMatchPlayers },
-  ];
-  return <Panel title="First-match funnel" hint="New players who reached each step in order during the selected period.">
-    <ol className="gg-funnel">{steps.map(({ label, players }, index) => {
-      const share = ratio(players, newPlayers);
-      return <li key={label}>
-        <div><span>{label}</span><strong>{count(players)} · {pct(share)}</strong></div>
-        <div className="gg-meter"><span style={{ width: (100 * (share ?? 0)) + '%' }} /></div>
-        {index > 0 && <small>{share === null ? '—' : pct(1 - share) + ' drop-off from the previous step'}</small>}
-      </li>;
-    })}</ol>
   </Panel>;
 }
 
@@ -265,13 +247,10 @@ function ReportContent({ tab, data, currency, select, drill }: {
         )])} empty="Cohorts appear after the first gameplay session." />
     </Panel>
   </div>;
-  if (tab === 'Progression') return <div className="gg-stack">
-    <Funnel newPlayers={data.new_players} firstMatchPlayers={data.first_match_players} />
-    <Panel title="Progression by category">
-      <Table columns={['Category', 'Result', 'Count']} rows={data.levels.map(row =>
-        [row.category, row.result, count(row.count)])} empty="No progression events in this period." />
-    </Panel>
-  </div>;
+  if (tab === 'Progression') return <Panel title="Progression by category">
+    <Table columns={['Category', 'Result', 'Count']} rows={data.levels.map(row =>
+      [row.category, row.result, count(row.count)])} empty="No progression events in this period." />
+  </Panel>;
   if (tab === 'Devices') return <Panel title="Device and build breakdown" hint="Top 50 combinations. A player can count under multiple device or build combinations.">
     <Table columns={['Platform', 'Device', 'OS', 'Browser', 'Build', 'Players', 'Sessions']}
       rows={data.devices.map(row => [platformLabel(row.platform), row.device || '—', row.os || '—',
@@ -301,7 +280,7 @@ function ReportContent({ tab, data, currency, select, drill }: {
     {!data.sessions && <div className="gg-empty gg-start">
       <span>No sessions match this view.</span><Button type="button" onClick={() => select('Setup')}>Connect your game</Button>
     </div>}
-    <div className="gg-split"><Activity trend={data.trend} /><Funnel newPlayers={data.new_players} firstMatchPlayers={data.first_match_players} /></div>
+    <Activity trend={data.trend} />
     <Panel title="Match engagement" hint="Players with a match result and the total number of match results.">
       <div className="gg-pairs"><span><strong>{count(data.match_players)}</strong> {data.match_players === 1 ? 'player' : 'players'}</span><span><strong>{count(data.matches)}</strong> {data.matches === 1 ? 'match' : 'matches'}</span></div>
     </Panel>

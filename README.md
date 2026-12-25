@@ -1,6 +1,6 @@
 # Game Growth for Rustrak
 
-Game Growth is a project-scoped analytics plugin for the PostgreSQL build of Rustrak v0.40.2 or later. It connects campaign acquisition to exact-day retention, a first-match funnel, progression outcomes, device/build breakdowns, and revenue. The dashboard includes a campaign link builder, campaign drill-down, CSV export, and manual campaign spend entry. The Widgets tab adds customizable player reports. Rustrak’s MCP server exposes a read-only Game Growth SQL tool. Rustrak project Logs includes structured gameplay events. Live controls add remote configuration, staged rollouts, and A/B tests.
+Game Growth is a project-scoped analytics plugin for the PostgreSQL build of Rustrak v0.40.2 or later. It connects campaign acquisition to exact-day retention, progression outcomes, device/build breakdowns, and revenue. The dashboard includes a campaign link builder, campaign drill-down, CSV export, and manual campaign spend entry. The Widgets tab adds customizable player reports. Rustrak’s MCP server exposes a read-only Game Growth SQL tool. Rustrak project Logs includes structured gameplay events. Live controls add remote configuration, staged rollouts, and A/B tests.
 
 ## Deploy with PostgreSQL
 
@@ -109,7 +109,7 @@ Required fields are `event_id`, `player_id`, `session_id`, `platform` (`android`
 
 Send level starts and outcomes as `progression` with the stable level ID as `category`. The Godot level helpers take any `subcategory` string as an optional second argument. The Progression report counts each result by category, regardless of subcategory.
 
-Send match starts, completions and abandons as `progression` with the boolean attribute `telemetry.match` set to `true`. Reuse the same `attempt_id` for the start and outcome, including across visits. The first-match funnel counts match events with a result.
+Send match starts, completions and abandons as `progression` with the boolean attribute `telemetry.match` set to `true`. Reuse the same `attempt_id` for the start and outcome, including across visits.
 
 ### Transform older builds
 
@@ -145,7 +145,6 @@ Example payload for a $4.99 verified purchase.
 
 - **New player.** The earliest known session start for a player on a platform. An earlier session received out of order corrects the acquisition date and campaign.
 - **D1, D7, D30.** An exact UTC-day session return, among cohorts whose return day has finished. Use the 90-day report for D30. Missing spend and immature cohorts display a dash.
-- **Funnel.** New players who complete their first match at or after their first session during the selected period.
 - **Campaign scorecard.** New players and cohort retention by first-touch source/campaign, plus period revenue and spend. Clicking a row filters every report. Cost per new player divides recorded spend by observed new players. Period ROAS divides net revenue by spend in the selected window. It is a period ratio, while the retention columns follow acquisition cohorts.
 - **Revenue.** Purchases plus ads minus refunds in the selected currency. The report does not convert currencies or use clients' reports as a source of financial truth. Connect your purchase verification, mediation, and ad spend sources to the finance endpoint.
 - **Devices.** Top device, OS, browser, and build combinations by active players. One player may appear under multiple combinations.
