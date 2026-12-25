@@ -103,7 +103,7 @@ services:
         condition: service_completed_successfully
 
   game-growth-setup:
-    image: game-growth-setup:0.7.9
+    image: game-growth-setup:0.7.10
     build:
       context: *game-growth-source
       dockerfile: deploy/Dockerfile.plugin-setup
